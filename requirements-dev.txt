@@ -1,0 +1,5 @@
+aiosmtpd==1.4.6
+mypy==2.4.1
+ruff==0.17.6
+types-requests==2.33.0.20261030
+pip-audit==2.10.1
