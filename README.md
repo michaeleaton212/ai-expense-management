@@ -119,7 +119,9 @@ The last command requires a fresh local engine with no other worker or pending e
 | Real local engine and SMTP | Both CHF 1,000 approval and CHF 1,001 rejection reached completed history and delivered the expected decision | Form-variable contract, worker, persistence and mail protocol with the model disabled |
 | Browser check | Submitted a synthetic claim and completed the review form in Chrome against Camunda Tasklist | Actual form rendering, variable binding and submission |
 
-No live model was evaluated. Classification accuracy, reviewer correction rate, end-to-end provider latency and cost per expense are unmeasured. A repeatable live evaluation would require an approved dated model, labeled synthetic cases and an agreed budget. Compare expected labels with outputs by class, and record observed latency and billed tokens per request.
+**Live integration check (28 November 2026).** The worker submitted one synthetic CHF 42 rail expense to the Mistral chat endpoint. The endpoint returned HTTP 402 (Payment Required). The worker produced the manual-review notice. A successful live classification still needs verification. In a separate check, the authenticated SMTP relay accepted one synthetic approval notification addressed to the approved test recipient. The test added a synthetic-test prefix to the subject. Inbox delivery was not independently confirmed.
+
+Classification accuracy, reviewer correction rate, latency for a successful model response and cost per expense remain unmeasured. A repeatable live evaluation would require an approved dated model, labeled synthetic cases and an agreed budget. Compare expected labels with outputs by class, and record observed latency and billed tokens per request.
 
 ## Known limitations and future improvements
 
