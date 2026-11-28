@@ -138,9 +138,20 @@ Run `.\.venv\Scripts\python evaluate_openrouter.py` to evaluate the fixed Haiku 
 
 Each result includes the validated label or manual-review outcome, elapsed wall time, and provider-reported input tokens, output tokens and USD cost when supplied. A fallback counts as a miss. Invalid input checks are excluded from classification accuracy. The four fixed short prompts, 40-token output cap, zero allowed per-request fee and price-limited routing keep the run within the $0.10 test budget. For example, even a 4,000-input-token allowance per case gives an estimated upper cost of $0.00168 at the allowed short-prompt rates. No automatic retries or upstream fallback routes are requested. [OpenRouter price limits](https://openrouter.ai/docs/guides/routing/provider-selection)
 
-**Measured on 28 November 2026.** All four predictions matched the expected label. Mean round-trip time was 1.009 s. Usage totaled 1,387 input tokens, 44 output tokens and $0.0001607. Two invalid descriptions were rejected locally. A simulated connection failure and a local HTTP 503 produced the manual-review advisory. These four fixed examples cannot establish workplace accuracy.
+**Measured on 28 November 2026.** All four predictions matched the expected label. Mean round-trip time was 1.009 s. Usage totaled 1,387 input tokens, 44 output tokens and $0.0001607. Two invalid descriptions were rejected locally. A simulated connection failure and a local HTTP 503 produced the manual-review advisory. The classification evaluation covered four synthetic cases. This result does not establish general production accuracy.
 
-Two additional Chrome Tasklist runs used separate employee and reviewer accounts. The reviewer claimed both tasks as a member of `expenseReviewers`. Claude classified the CHF 42 rail fare as `clear` and the CHF 980 coffee as `amount_question`. Approval and rejection each reached the engine's `COMPLETED` history state. A local SMTP receiver captured the correct decision at the address supplied on the employee form. The two additional model calls cost $0.0000806, bringing total inference spend to $0.0002413. These browser runs verified local SMTP receipt.
+### End-to-end decision and notification checks
+
+Separate employee and reviewer accounts used Chrome Tasklist in Camunda Run 7.24.0. The reviewer claimed each task as a member of `expenseReviewers`. In the first pair of workflows, a local SMTP receiver captured both decisions at the submitted address. Those two model calls cost $0.0000806.
+
+The final pair used live Claude and an authenticated external SMTP relay. Each employee form supplied the authorized destination. Both messages carried the synthetic-test subject. Latency below measures the Claude HTTP round trip, excluding human review and mail delivery.
+
+| Synthetic claim | Live label | Reviewer decision | Claude seconds | Tokens in / out | USD | Workflow and SMTP result |
+| --- | --- | --- | ---: | ---: | ---: | --- |
+| CHF 42 rail fare | clear | Approve | 1.600 | 348 / 10 | 0.0000398 | Completed; relay accepted approval |
+| CHF 980 coffee | amount_question | Reject | 0.995 | 348 / 12 | 0.0000408 | Completed; relay accepted rejection |
+
+The final two calls cost $0.0000806. Provider-reported inference spend across the four-case evaluation and both pairs of workflow checks totaled **$0.0003219**. Repeating the two workflow examples exercised delivery and did not add independent accuracy cases. Inbox receipt awaits recipient confirmation.
 
 ### Local checks
 
@@ -169,6 +180,8 @@ Reviewer correction rates, time savings and accuracy on independently labeled wo
 ## Known limitations and future improvements
 
 Amounts are positive whole CHF. Fractional expenses, multiple currencies, receipt extraction, reimbursement and accounting integration are outside the implemented flow. The smoke test uses a local administrator-accessible engine and leaves role enforcement untested. The Python dependency audit covers the pinned runtime packages. A November 2026 OSV lookup of Maven coordinates embedded in the tested Camunda Run distribution matched advisories for 8 of 119 distinct component versions, covering Jackson Core and Databind (2.15.2 and 2.19.2), Logback Core 1.5.18, OGNL 3.4.2, Commons Lang 3.17.0 and Log4j API 2.24.3. This inventory only covers JARs with discoverable Maven metadata. Reachability was not evaluated. Use a maintained distribution for any shared deployment.
+
+The advisory matches remain unresolved in the tested distribution. Jackson findings cover resource exhaustion and configuration-dependent deserialization risks. Logback findings concern file or serialized input processing. The OGNL advisory concerns expression-evaluation restrictions, Commons Lang has a recursion-related availability risk, and the Log4j API finding affects structured log encoding. The review established component presence. It did not determine which affected methods are reachable under this engine configuration. Loopback binding limits network exposure. A maintained engine build and renewed dependency and authorization checks are required before shared deployment. [Jackson example](https://osv.dev/vulnerability/GHSA-72hv-8253-57qq) · [Logback example](https://osv.dev/vulnerability/GHSA-25qh-j22f-pwp8) · [OGNL](https://osv.dev/vulnerability/GHSA-crwc-vw2r-qr6m) · [Commons Lang](https://osv.dev/vulnerability/GHSA-j288-q9x7-2f5v) · [Log4j API](https://osv.dev/vulnerability/GHSA-qv9r-c865-cp47)
 
 Before wider deployment, validate employee identity and recipient ownership against an identity provider, restrict REST writes, implement idempotent notification delivery, verify retention, and test reviewer permissions with separate accounts. Before investing in more AI, compare a deterministic baseline with reviewer-confirmed labels. A result showing no measurable benefit would support keeping the provider disabled.
 
