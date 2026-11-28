@@ -115,6 +115,7 @@ if __name__ == "__main__":
         os.environ,
         {
             "MISTRAL_API_KEY": "",
+            "AI_PROVIDER": "mistral",
             "SMTP_HOST": "127.0.0.1",
             "SMTP_PORT": str(args.smtp_port),
             "SMTP_USER": "",

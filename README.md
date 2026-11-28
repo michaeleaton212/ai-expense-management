@@ -15,7 +15,7 @@ A finance team needs a consistent record of who submitted a claim, why it was in
 | Camunda 7 Run and BPMN 2.0 | Persist workflow state, assign a user task, record its completion and coordinate external tasks |
 | Embedded HTML forms in Tasklist | Capture the employee, contact address, purpose and whole CHF amount. Show the reviewer the claim and collect a decision and comment |
 | Python 3.13, Requests and python-dotenv | Poll the engine REST API, validate inputs and call the optional model endpoint |
-| Mistral Chat Completions | Classify the stated purpose for eligible claims |
+| Direct Mistral or OpenRouter Chat Completions | Classify the purpose for eligible claims through the configured provider |
 | SMTP | Deliver a short decision message to a single address in the configured domain |
 
 ## System architecture and AI data flow
@@ -25,7 +25,7 @@ flowchart LR
   Employee --> Form[Tasklist submission]
   Form --> Engine[(Camunda process engine)]
   Engine -->|VerifyExpenseAI| Worker[Python worker]
-  Worker -->|Eligible amount and configured key| Model[Mistral]
+  Worker -->|Eligible amount and configured key| Model[Direct Mistral or OpenRouter]
   Model -->|JSON label| Worker
   Worker -->|Fixed advisory or manual review notice| Engine
   Engine --> Review[Human review in Tasklist]
@@ -92,14 +92,27 @@ Start a local mail catcher in another terminal with `.\.venv\Scripts\python -m a
 | --- | --- |
 | CAMUNDA_URL | REST base URL, default http://127.0.0.1:8080/engine-rest |
 | CAMUNDA_USER, CAMUNDA_PASSWORD | Optional pair for an engine configured for REST basic authentication |
-| MISTRAL_API_KEY | Optional. An empty value enables a provider-free workflow |
-| MISTRAL_MODEL | Model ID, default mistral-small-latest |
+| AI_PROVIDER | `mistral` (default) or `openrouter`. An unknown provider or missing selected key sends the claim to manual review |
+| MISTRAL_API_KEY, MISTRAL_MODEL | Direct Mistral key and model ID. Default model is `mistral-small-latest` |
+| OPENROUTER_API_KEY, OPENROUTER_MODEL | OpenRouter key and model ID. Default model is `mistralai/mistral-small-3.2-24b-instruct` |
 | SMTP_HOST, SMTP_PORT | Local catcher defaults, 127.0.0.1 and 1025. Port 465 uses implicit TLS |
 | SMTP_USER, SMTP_PASSWORD | Optional pair for an authenticated relay |
 | MAIL_FROM | Fixed sender, default expenses@example.invalid |
 | MAIL_DOMAIN | Exact permitted recipient domain, default example.invalid |
 
 ## Testing and evaluation
+
+To enable OpenRouter, set `AI_PROVIDER=openrouter` and enter the key in `OPENROUTER_API_KEY` in the ignored local `.env`, then restart the worker. Requests go to `https://openrouter.ai/api/v1/chat/completions`. OpenRouter and its selected inference host receive the purpose and amount. Both integrations share the same prompt, label validation and manual-review path. Existing direct Mistral configurations work without changes.
+
+### OpenRouter evaluation
+
+Run `.\.venv\Scripts\python evaluate_openrouter.py` from the repository root to evaluate the fixed OpenRouter model independently of the worker's active provider. This optional command makes up to three live requests, one each for a documented rail fare (`clear`), an unspecified purchase (`unclear`) and a CHF 980 cup of coffee (`amount_question`). It reports each validated label, elapsed time including network overhead, exact matches on the three cases and USD cost when the provider supplies it. This small fixture set exercises the labels and does not establish production accuracy.
+
+For each run, the script disables retries and provider fallback, caps each output at 40 tokens and permits routes priced at most $0.10 per million input tokens, $0.30 per million output tokens and zero per-request fee. Even reserving 262,144 input tokens for each fixed prompt, the three calls together stay below $0.079 at those limits. A route outside the limits is ineligible. [OpenRouter routing and price limits](https://openrouter.ai/docs/guides/routing/provider-selection)
+
+Offline tests cover provider selection, model override, all three valid labels and manual review when the selected key or response is unusable. Live OpenRouter accuracy, cost and latency are pending a configured key.
+
+### Local checks
 
 ```powershell
 .\.venv\Scripts\python -m unittest discover -s tests -v

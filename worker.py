@@ -32,6 +32,11 @@ TOPICS = {
     "SendMail": ["mitarbeiterEmail", "reviewDecision"],
 }
 LOCAL = {"127.0.0.1", "::1", "localhost"}
+OPENROUTER_MODEL = "mistralai/mistral-small-3.2-24b-instruct"
+PROVIDERS = {
+    "mistral": ("https://api.mistral.ai/v1", "mistral-small-latest"),
+    "openrouter": ("https://openrouter.ai/api/v1", OPENROUTER_MODEL),
+}
 
 
 def assess(purpose: Any, amount: Any) -> str:
@@ -41,36 +46,63 @@ def assess(purpose: Any, amount: Any) -> str:
         raise ValueError("Invalid whole CHF amount")
     if amount > 1000:
         return "Betrag über 1000 CHF. Erweiterte Prüfung erforderlich."
-    key = os.getenv("MISTRAL_API_KEY")
+    provider = os.getenv("AI_PROVIDER", "mistral").strip().lower()
+    if provider not in PROVIDERS:
+        return "Keine KI-Bewertung konfiguriert. Manuell prüfen."
+    base, default_model = PROVIDERS[provider]
+    key = os.getenv(f"{provider.upper()}_API_KEY")
     if not key:
         return "Keine KI-Bewertung konfiguriert. Manuell prüfen."
     try:
-        response = requests.post(
-            "https://api.mistral.ai/v1/chat/completions",
-            headers={"Authorization": f"Bearer {key}"},
-            json={
-                "model": os.getenv("MISTRAL_MODEL", "mistral-small-latest"),
-                "messages": [
-                    {"role": "system", "content": PROMPT},
-                    {
-                        "role": "user",
-                        "content": json.dumps({"purpose": purpose, "CHF": amount}),
-                    },
-                ],
-                "temperature": 0,
-                "max_tokens": 40,
-                "response_format": {"type": "json_object"},
-            },
-            timeout=(4, 15),
-            allow_redirects=False,
-        )
-        response.raise_for_status()
-        data = json.loads(response.json()["choices"][0]["message"]["content"])
-        if isinstance(data, dict) and set(data) == {"label"}:
-            return LABELS[data["label"]]
+        model = os.getenv(f"{provider.upper()}_MODEL") or default_model
+        response = request_classification(base, model, key, purpose, amount)
+        return LABELS[validated_label(response)]
     except (requests.RequestException, ValueError, TypeError, KeyError, IndexError):
-        pass
-    return "Keine verwertbare KI-Bewertung. Manuell prüfen."
+        return "Keine verwertbare KI-Bewertung. Manuell prüfen."
+
+
+def request_classification(
+    base: str,
+    model: str,
+    key: str,
+    purpose: str,
+    amount: int,
+    routing: dict[str, Any] | None = None,
+) -> requests.Response:
+    payload: dict[str, Any] = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": PROMPT},
+            {
+                "role": "user",
+                "content": json.dumps({"purpose": purpose, "CHF": amount}),
+            },
+        ],
+        "temperature": 0,
+        "max_tokens": 40,
+        "response_format": {"type": "json_object"},
+    }
+    if routing is not None:
+        payload["provider"] = routing
+    return requests.post(
+        base + "/chat/completions",
+        headers={"Authorization": f"Bearer {key}"},
+        json=payload,
+        timeout=(4, 15),
+        allow_redirects=False,
+    )
+
+
+def validated_label(response: requests.Response) -> str:
+    response.raise_for_status()
+    data = json.loads(response.json()["choices"][0]["message"]["content"])
+    if (
+        not isinstance(data, dict)
+        or set(data) != {"label"}
+        or data["label"] not in LABELS
+    ):
+        raise ValueError("Unsupported classification")
+    return data["label"]
 
 
 def notify(recipient: Any, decision: Any) -> None:

@@ -9,7 +9,40 @@ import worker
 
 
 class AssessmentTests(unittest.TestCase):
-    @patch.dict(os.environ, {"MISTRAL_API_KEY": "synthetic-fixture"})
+    @patch.dict(
+        os.environ,
+        {
+            "AI_PROVIDER": "openrouter",
+            "OPENROUTER_API_KEY": "router-fixture",
+            "MISTRAL_API_KEY": "direct-fixture",
+        },
+        clear=True,
+    )
+    @patch("worker.requests.post")
+    def test_openrouter_selection_and_labels(self, post):
+        for label, note in worker.LABELS.items():
+            post.return_value.json.return_value = {
+                "choices": [{"message": {"content": json.dumps({"label": label})}}]
+            }
+            self.assertEqual(worker.assess("Synthetic expense", 42), note)
+            args, kwargs = post.call_args
+            self.assertEqual(args[0], "https://openrouter.ai/api/v1/chat/completions")
+            self.assertEqual(kwargs["json"]["model"], worker.OPENROUTER_MODEL)
+            self.assertEqual(
+                kwargs["headers"]["Authorization"], "Bearer router-fixture"
+            )
+        os.environ["OPENROUTER_MODEL"] = "custom-model"
+        post.return_value.json.return_value = {"choices": []}
+        self.assertIn("Manuell", worker.assess("Synthetic expense", 42))
+        self.assertEqual(post.call_args.kwargs["json"]["model"], "custom-model")
+        post.reset_mock()
+        del os.environ["OPENROUTER_API_KEY"]
+        self.assertIn("Manuell", worker.assess("Synthetic expense", 42))
+        os.environ["AI_PROVIDER"] = "unknown"
+        self.assertIn("Manuell", worker.assess("Synthetic expense", 42))
+        post.assert_not_called()
+
+    @patch.dict(os.environ, {"MISTRAL_API_KEY": "synthetic-fixture"}, clear=True)
     @patch("worker.requests.post")
     def test_response_contract(self, post):
         cases = [
@@ -42,7 +75,7 @@ class AssessmentTests(unittest.TestCase):
             post.side_effect = error
             self.assertEqual(worker.assess("Synthetic train fare", 1), fallback)
 
-    @patch.dict(os.environ, {"MISTRAL_API_KEY": ""})
+    @patch.dict(os.environ, {"MISTRAL_API_KEY": ""}, clear=True)
     @patch("worker.requests.post")
     def test_local_routes(self, post):
         self.assertIn("konfiguriert", worker.assess("Synthetic travel", 1000))
