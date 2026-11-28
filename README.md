@@ -1,6 +1,8 @@
 # AI expense management
 
-A local expense-review application built with Camunda 7, German-language Tasklist forms and a Python worker. An employee submits an expense in whole Swiss francs. A reviewer sees the claim and a short advisory, records a decision, and triggers a notification. Every approval and rejection belongs to a human reviewer.
+This portfolio prototype routes employee expense claims in whole Swiss francs through Camunda and gives reviewers a short advisory from Claude Haiku 5.5 via OpenRouter. The employee supplies a business purpose and email address. A reviewer examines the claim, records a decision, and triggers an email to the submitted, allowlisted mailbox. The application uses German-language forms and supports a fully local demonstration with the model disabled.
+
+In a four-case synthetic evaluation, Claude returned the expected label four times. Separate browser tests exercised both decisions with live inference; the recipient confirmed that both external test messages arrived. The [evaluation results](#model-choice-and-evaluation) give the fixtures, latency, token counts and costs.
 
 ![Synthetic expense submission in Camunda Tasklist](docs/submission.png)
 
@@ -35,12 +37,13 @@ flowchart LR
   Engine --> Review[Human review in Tasklist]
   Review -->|Decision and comment| Engine
   Engine -->|SendMail| Worker
-  Worker -->|Decision only| SMTP[SMTP relay]
+  Worker -->|Allowlisted submitted address and decision| SMTP[SMTP relay]
+  SMTP --> Mailbox[Employee mailbox]
 ```
 
 Camunda 7 Run 7.24.0 supplies Tasklist, process persistence, reviewer assignment and the external-task REST API. The full application requires the engine. The standalone classifier evaluation and Python unit tests run without it.
 
-The engine owns task state. A worker fetches only the variables needed for each topic. A direct REST client keeps the fetch, lock, completion and failure paths visible and avoids logging a third-party task object. The worker runs one task at a time with a unique ID and a two-minute lock.
+The engine owns task state. A worker fetches only the variables needed for each topic. The worker runs one task at a time with a unique ID and a two-minute lock.
 
 Above CHF 1,000 the worker directs the reviewer to perform an extended check and skips the provider. Up to and including CHF 1,000, a configured key enables one model call per assessment attempt. The fixed system instruction defines three labels. The user message contains JSON with the purpose and amount. The default model is `anthropic/claude-haiku-5.5` through OpenRouter. The worker accepts a JSON object containing one recognized label and maps it to locally written text. Unsupported outputs, timeouts and provider errors produce a manual-review notice. Invalid claim inputs create a Camunda incident.
 
@@ -60,7 +63,7 @@ The classifier has no receipt, policy corpus, tools or payment authority. Purpos
 
 ## Security and privacy considerations
 
-Use synthetic claims in this demo. A configured provider receives the purpose and amount, which may disclose personal details in free text. Camunda stores identity, email, review notes and process history. Its seven-day history TTL requires functioning engine history cleanup. Backups need their own retention policy. Notifications omit claim amounts, purpose and comments.
+Use synthetic claims in this demo. The model receives the purpose and amount. Free text can still contain personal details. Camunda stores identity, email, review notes and process history. Its seven-day history TTL requires functioning engine history cleanup, and backups need their own retention policy. Email includes the decision only. The worker reads the recipient from the submitted process variable, then verifies the domain and exact mailbox against local configuration.
 
 Run the engine on loopback. The sample distribution's REST API can be accessible without authentication. The reviewer group is a task assignment mechanism. Configure engine authentication, authorization grants, reviewer membership and separation of duties before any shared use. The worker supports basic authentication and requires HTTPS for remote engine endpoints. External SMTP requires verified TLS. Review delivery status before retrying a mail incident. SMTP acceptance followed by a lost task acknowledgement can produce duplicate messages.
 
@@ -75,9 +78,11 @@ $env:SERVER_ADDRESS = '127.0.0.1'
 .\start.bat --webapps --rest
 ```
 
-In a second terminal at the repository root, install the worker and test dependencies.
+Clone the portfolio repository and install the worker and test dependencies in a second PowerShell terminal.
 
 ```powershell
+git clone https://github.com/michaeleaton212/ai-expense-management.git
+cd ai-expense-management
 py -3.13 -m venv .venv
 .\.venv\Scripts\python -m pip install -r requirements.txt -r requirements-dev.txt
 if (!(Test-Path .env)) { Copy-Item .env.example .env }
@@ -136,7 +141,7 @@ Run `.\.venv\Scripts\python evaluate_openrouter.py` to evaluate the fixed Haiku 
 | One ordinary coffee at a client meeting | 980 | amount_question | amount_question | 0.815 | 348 / 12 | 0.0000408 |
 | Dinner with uncertain business purpose | 85 | unclear | unclear | 0.905 | 349 / 11 | 0.0000404 |
 
-Each result includes the validated label or manual-review outcome, elapsed wall time, and provider-reported input tokens, output tokens and USD cost when supplied. A fallback counts as a miss. Invalid input checks are excluded from classification accuracy. The four fixed short prompts, 40-token output cap, zero allowed per-request fee and price-limited routing keep the run within the $0.10 test budget. For example, even a 4,000-input-token allowance per case gives an estimated upper cost of $0.00168 at the allowed short-prompt rates. No automatic retries or upstream fallback routes are requested. [OpenRouter price limits](https://openrouter.ai/docs/guides/routing/provider-selection)
+Each result includes the validated label or manual-review outcome, elapsed wall time, and provider-reported input tokens, output tokens and USD cost when supplied. A fallback counts as a miss. Invalid input checks are excluded from classification accuracy. The evaluator bounds spending with four fixed short prompts, a 40-token output cap, a zero per-request fee limit and price-limited routing. No automatic retries or upstream fallback routes are requested. [OpenRouter price limits](https://openrouter.ai/docs/guides/routing/provider-selection)
 
 **Measured on 28 November 2026.** All four predictions matched the expected label. Mean round-trip time was 1.009 s. Usage totaled 1,387 input tokens, 44 output tokens and $0.0001607. Two invalid descriptions were rejected locally. A simulated connection failure and a local HTTP 503 produced the manual-review advisory. The classification evaluation covered four synthetic cases. This result does not establish general production accuracy.
 
@@ -151,7 +156,7 @@ The final pair used live Claude and an authenticated external SMTP relay. Each e
 | CHF 42 rail fare | clear | Approve | 1.600 | 348 / 10 | 0.0000398 | Completed; relay accepted approval |
 | CHF 980 coffee | amount_question | Reject | 0.995 | 348 / 12 | 0.0000408 | Completed; relay accepted rejection |
 
-The final two calls cost $0.0000806. Provider-reported inference spend across the four-case evaluation and both pairs of workflow checks totaled **$0.0003219**. Repeating the two workflow examples exercised delivery and did not add independent accuracy cases. Inbox receipt awaits recipient confirmation.
+The final two calls cost $0.0000806. Across the four-case evaluation and both pairs of workflow checks, the provider reported **$0.0003219**. The repeated claims exercised delivery and are excluded from the classification accuracy calculation. The SMTP relay accepted both external messages. The recipient subsequently confirmed inbox delivery of the approval and the rejection.
 
 ### Local checks
 
@@ -173,19 +178,19 @@ The last command requires a fresh local engine with no other worker or pending e
 | Real local engine and SMTP | Both CHF 1,000 approval and CHF 1,001 rejection reached completed history and delivered the expected decision | Form-variable contract, worker, persistence and mail protocol with the model disabled |
 | Browser check | Submitted a synthetic claim and completed the review form in Chrome against Camunda Tasklist | Actual form rendering, variable binding and submission |
 
-**Live integration check (28 November 2026).** The worker submitted one synthetic CHF 42 rail expense to the Mistral chat endpoint. The endpoint returned HTTP 402 (Payment Required). The worker produced the manual-review notice. A successful live classification still needs verification. In a separate check, the authenticated SMTP relay accepted one synthetic approval notification addressed to the approved test recipient. The test added a synthetic-test prefix to the subject. Inbox delivery was not independently confirmed.
+**Optional direct Mistral integration.** A live request returned HTTP 402 (Payment Required), and the worker produced the manual-review notice. Successful direct Mistral inference remains unverified.
 
 Reviewer correction rates, time savings and accuracy on independently labeled workplace claims remain unmeasured.
 
 ## Known limitations and future improvements
 
-Amounts are positive whole CHF. Fractional expenses, multiple currencies, receipt extraction, reimbursement and accounting integration are outside the implemented flow. The smoke test uses a local administrator-accessible engine and leaves role enforcement untested. The Python dependency audit covers the pinned runtime packages. A November 2026 OSV lookup of Maven coordinates embedded in the tested Camunda Run distribution matched advisories for 8 of 119 distinct component versions, covering Jackson Core and Databind (2.15.2 and 2.19.2), Logback Core 1.5.18, OGNL 3.4.2, Commons Lang 3.17.0 and Log4j API 2.24.3. This inventory only covers JARs with discoverable Maven metadata. Reachability was not evaluated. Use a maintained distribution for any shared deployment.
+Amounts are positive whole CHF. Fractional expenses, multiple currencies, receipt extraction, reimbursement and accounting integration are outside the implemented flow. The smoke test uses a local administrator-accessible engine and leaves role enforcement untested. The Python dependency audit covers the pinned runtime packages. A November 2026 OSV lookup of Maven coordinates embedded in the tested Camunda Run distribution matched advisories for 8 of 119 distinct component versions, covering Jackson Core and Databind (2.15.2 and 2.19.2), Logback Core 1.5.18, OGNL 3.4.2, Commons Lang 3.17.0 and Log4j API 2.24.3. This inventory only covers JARs with discoverable Maven metadata.
 
 The advisory matches remain unresolved in the tested distribution. Jackson findings cover resource exhaustion and configuration-dependent deserialization risks. Logback findings concern file or serialized input processing. The OGNL advisory concerns expression-evaluation restrictions, Commons Lang has a recursion-related availability risk, and the Log4j API finding affects structured log encoding. The review established component presence. It did not determine which affected methods are reachable under this engine configuration. Loopback binding limits network exposure. A maintained engine build and renewed dependency and authorization checks are required before shared deployment. [Jackson example](https://osv.dev/vulnerability/GHSA-72hv-8253-57qq) · [Logback example](https://osv.dev/vulnerability/GHSA-25qh-j22f-pwp8) · [OGNL](https://osv.dev/vulnerability/GHSA-crwc-vw2r-qr6m) · [Commons Lang](https://osv.dev/vulnerability/GHSA-j288-q9x7-2f5v) · [Log4j API](https://osv.dev/vulnerability/GHSA-qv9r-c865-cp47)
 
-Before wider deployment, validate employee identity and recipient ownership against an identity provider, restrict REST writes, implement idempotent notification delivery, verify retention, and test reviewer permissions with separate accounts. Before investing in more AI, compare a deterministic baseline with reviewer-confirmed labels. A result showing no measurable benefit would support keeping the provider disabled.
+Before shared use, bind employee identity and recipient ownership to an identity provider, enforce least-privilege access to REST, test denied operations across roles, prevent duplicate notifications and verify retention. Before expanding the AI component, compare reviewer outcomes against a deterministic baseline on independently labeled claims.
 
 ## Contributors and project background
 
-Michael Eaton and the collaborator credited as **dthfan2007** developed the original vocational-school capstone together. The portfolio edition retains their process use case, external task topics and embedded forms. It changes the decision policy and worker implementation and adds the evaluation. The upstream repository has no repository-level license. Contributor approval and licensing remain open before public distribution. [Source and attribution](PROVENANCE.md)
+Michael Eaton and the collaborator credited upstream as **dthfan2007** developed the original vocational-school capstone together. The portfolio edition adapts the process, external-task topics and forms. Its separate Git history covers the revised decision policy, worker, evaluation and documentation. [Project provenance](PROVENANCE.md)
 
