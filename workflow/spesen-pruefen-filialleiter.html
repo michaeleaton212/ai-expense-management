@@ -1,0 +1,70 @@
+<form class="form-horizontal">
+  <h4>Umfaengliche Spesenpruefung (Filialleiter)</h4>
+
+  <p><strong>Erweiterte Pruefung erforderlich</strong> - Beleg, Betrag und Geschäftsbezug vor der Entscheidung prüfen.</p>
+
+  <hr />
+
+  <div class="form-group">
+    <label class="control-label col-sm-4">Mitarbeiter</label>
+    <div class="col-sm-8">
+      <input class="form-control" ng-model="mitarbeiterName" cam-variable-name="mitarbeiterName"
+        cam-variable-type="String" type="text" readonly />
+    </div>
+  </div>
+
+  <div class="form-group">
+    <label class="control-label col-sm-4">E-Mail</label>
+    <div class="col-sm-8">
+      <input class="form-control" ng-model="mitarbeiterEmail" cam-variable-name="mitarbeiterEmail"
+        cam-variable-type="String" type="text" readonly />
+    </div>
+  </div>
+
+  <div class="form-group">
+    <label class="control-label col-sm-4">Zweck</label>
+    <div class="col-sm-8">
+      <input class="form-control" ng-model="spesenZweck" cam-variable-name="spesenZweck" cam-variable-type="String"
+        type="text" readonly />
+    </div>
+  </div>
+
+  <div class="form-group">
+    <label class="control-label col-sm-4">Betrag (CHF)</label>
+    <div class="col-sm-8">
+      <input class="form-control" ng-model="spesenBetrag" cam-variable-name="spesenBetrag" cam-variable-type="Long"
+        type="text" readonly />
+    </div>
+  </div>
+
+  <div class="form-group">
+    <label class="control-label col-sm-4">Prüfhinweis</label>
+    <div class="col-sm-8">
+      <input class="form-control" ng-model="assessmentNote" cam-variable-name="assessmentNote"
+        cam-variable-type="String" type="text" readonly />
+    </div>
+  </div>
+
+  <hr />
+
+  <div class="form-group">
+    <label class="control-label col-sm-4">Entscheidung</label>
+    <div class="col-sm-8">
+      <select class="form-control" ng-model="reviewDecision" cam-variable-name="reviewDecision"
+        cam-variable-type="String" required>
+        <option value="">Bitte entscheiden</option>
+        <option value="approve">Genehmigen</option>
+        <option value="reject">Ablehnen</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="form-group">
+    <label class="control-label col-sm-4" for="filialleiterKommentar">Begruendung</label>
+    <div class="col-sm-8">
+      <textarea class="form-control" ng-model="filialleiterKommentar" cam-variable-name="filialleiterKommentar"
+        cam-variable-type="String" id="filialleiterKommentar" rows="3" maxlength="500" required
+        placeholder="Begruendung fuer die Entscheidung..."></textarea>
+    </div>
+  </div>
+</form>

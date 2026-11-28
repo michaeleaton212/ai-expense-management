@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="ExpenseDefinitions" targetNamespace="urn:expense-management">
+  <bpmn:process id="Process_01oywpu" name="Spesenprüfung" isExecutable="true" camunda:historyTimeToLive="7">
+    <bpmn:startEvent id="Submit" name="Spesen einreichen" camunda:formKey="embedded:deployment:spesen-einreichen.html"/>
+    <bpmn:serviceTask id="Assess" name="Zweck und Betrag prüfen" camunda:type="external" camunda:topic="VerifyExpenseAI"/>
+    <bpmn:userTask id="Review" name="Spesen prüfen" camunda:candidateGroups="expense-reviewers" camunda:formKey="embedded:deployment:spesen-pruefen-filialleiter.html"/>
+    <bpmn:sendTask id="Notify" name="Entscheidung mitteilen" camunda:type="external" camunda:topic="SendMail"/>
+    <bpmn:endEvent id="Done" name="Abgeschlossen" />
+    <bpmn:sequenceFlow id="Flow0" sourceRef="Submit" targetRef="Assess"/>
+    <bpmn:sequenceFlow id="Flow1" sourceRef="Assess" targetRef="Review"/>
+    <bpmn:sequenceFlow id="Flow2" sourceRef="Review" targetRef="Notify"/>
+    <bpmn:sequenceFlow id="Flow3" sourceRef="Notify" targetRef="Done"/>
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="Diagram"><bpmndi:BPMNPlane id="Plane" bpmnElement="Process_01oywpu">
+    <bpmndi:BPMNShape id="Submit_shape" bpmnElement="Submit"><dc:Bounds x="50" y="110" width="36" height="36"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="Assess_shape" bpmnElement="Assess"><dc:Bounds x="150" y="88" width="115" height="80"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="Review_shape" bpmnElement="Review"><dc:Bounds x="340" y="88" width="115" height="80"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="Notify_shape" bpmnElement="Notify"><dc:Bounds x="530" y="88" width="115" height="80"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="Done_shape" bpmnElement="Done"><dc:Bounds x="720" y="110" width="36" height="36"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNEdge id="Edge0" bpmnElement="Flow0"><di:waypoint x="86" y="128"/><di:waypoint x="150" y="128"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="Edge1" bpmnElement="Flow1"><di:waypoint x="265" y="128"/><di:waypoint x="340" y="128"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="Edge2" bpmnElement="Flow2"><di:waypoint x="455" y="128"/><di:waypoint x="530" y="128"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="Edge3" bpmnElement="Flow3"><di:waypoint x="645" y="128"/><di:waypoint x="720" y="128"/></bpmndi:BPMNEdge>
+  </bpmndi:BPMNPlane></bpmndi:BPMNDiagram>
+</bpmn:definitions>
