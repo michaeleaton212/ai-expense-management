@@ -1,0 +1,133 @@
+# AI expense management
+
+A local expense-review application built with Camunda 7, German-language Tasklist forms and a Python worker. An employee submits an expense in whole Swiss francs. A reviewer sees the claim and a short advisory, records a decision, and triggers a notification. Every approval and rejection belongs to a human reviewer.
+
+![Synthetic expense submission in Camunda Tasklist](docs/submission.png)
+
+## Business problem and proposed solution
+
+A finance team needs a consistent record of who submitted a claim, why it was incurred and how it was resolved. An amount threshold is easy to check in code. A short explanation of a purchase is harder to interpret. The application separates these tasks so a model outage leaves the reviewer able to work.
+
+## Key features and technology stack
+
+| Component | Responsibility |
+| --- | --- |
+| Camunda 7 Run and BPMN 2.0 | Persist workflow state, assign a user task, record its completion and coordinate external tasks |
+| Embedded HTML forms in Tasklist | Capture the employee, contact address, purpose and whole CHF amount. Show the reviewer the claim and collect a decision and comment |
+| Python 3.13, Requests and python-dotenv | Poll the engine REST API, validate inputs and call the optional model endpoint |
+| Mistral Chat Completions | Classify the stated purpose for eligible claims |
+| SMTP | Deliver a short decision message to a single address in the configured domain |
+
+## System architecture and AI data flow
+
+```mermaid
+flowchart LR
+  Employee --> Form[Tasklist submission]
+  Form --> Engine[(Camunda process engine)]
+  Engine -->|VerifyExpenseAI| Worker[Python worker]
+  Worker -->|Eligible amount and configured key| Model[Mistral]
+  Model -->|JSON label| Worker
+  Worker -->|Fixed advisory or manual review notice| Engine
+  Engine --> Review[Human review in Tasklist]
+  Review -->|Decision and comment| Engine
+  Engine -->|SendMail| Worker
+  Worker -->|Decision only| SMTP[SMTP relay]
+```
+
+The engine owns task state. A worker fetches only the variables needed for each topic. A direct REST client keeps the fetch, lock, completion and failure paths visible and avoids logging a third-party task object. The worker runs one task at a time with a unique ID and a two-minute lock.
+
+Above CHF 1,000 the worker directs the reviewer to perform an extended check and skips the provider. Up to and including CHF 1,000, a configured key enables one model call per assessment attempt. The fixed system instruction defines three labels. The user message contains JSON with the purpose and amount. The default model is `mistral-small-latest`. The worker accepts a JSON object containing one recognized label and maps it to locally written text. Unsupported outputs, timeouts and provider errors produce a manual-review notice. Invalid claim inputs create a Camunda incident.
+
+## Business value and potential efficiency gains
+
+A reviewer can find the reason, amount and decision history in one process. A short cue may help identify claims that need clarification. The threshold avoids paying for model calls on claims that already warrant extended review. These are design hypotheses. A pilot would compare reviewer time, correction frequency and decision agreement against the same workflow with the model disabled.
+
+## Human-in-the-loop considerations
+
+The review form presents the submitted purpose alongside the advisory. Reviewers check the underlying evidence and company policy, then choose approval or rejection and enter a reason. A vague description can describe a legitimate purchase. A detailed description can describe an ineligible one. Receipt inspection and policy lookup take place outside this application.
+
+![Reviewer deciding a synthetic claim](docs/review.png)
+
+## AI limitations and technical trade-offs
+
+The classifier has no receipt, policy corpus, tools or payment authority. Purpose text can contain instructions or personal information. JSON encoding and label validation constrain the output surface. They cannot ensure a truthful classification. Temperature zero does not guarantee reproducibility, and the default model alias can change. The worker caps purpose length at 500 characters and output at 40 tokens, uses connect/read timeouts of 4/15 seconds and skips automatic provider retries. Re-delivery after a lost task completion can still repeat a call.
+
+## Security and privacy considerations
+
+Use synthetic claims in this demo. A configured provider receives the purpose and amount, which may disclose personal details in free text. Camunda stores identity, email, review notes and process history. Its seven-day history TTL requires functioning engine history cleanup. Backups need their own retention policy. Notifications omit claim amounts, purpose and comments.
+
+Run the engine on loopback. The sample distribution's REST API can be accessible without authentication. The reviewer group is a task assignment mechanism. Configure engine authentication, authorization grants, reviewer membership and separation of duties before any shared use. The worker supports basic authentication and requires HTTPS for remote engine endpoints. External SMTP requires verified TLS. Review delivery status before retrying a mail incident. SMTP acceptance followed by a lost task acknowledgement can produce duplicate messages.
+
+The portfolio excludes upstream history, expense documents, databases and local configuration. Keep secrets in a local environment file or a deployment secret store. Camunda 7 Community Edition has reached end of maintenance. The version used here is appropriate for an isolated demonstration. A shared service needs a supported runtime. [Camunda lifecycle announcement](https://camunda.com/blog/2025/02/camunda-7-enterprise-end-of-life-extension/)
+
+## Local installation and setup
+
+The following PowerShell commands assume Windows, Python 3.13 and Java 21. Extract [Camunda 7 Run 7.24.0](https://downloads.camunda.cloud/release/camunda-bpm/run/7.24/camunda-bpm-run-7.24.0.zip) outside this checkout. From the extracted distribution, start a **dedicated local engine**.
+
+```powershell
+$env:SERVER_ADDRESS = '127.0.0.1'
+.\start.bat --webapps --rest
+```
+
+In a second terminal at the repository root, install the worker and test dependencies.
+
+```powershell
+py -3.13 -m venv .venv
+.\.venv\Scripts\python -m pip install -r requirements.txt -r requirements-dev.txt
+Copy-Item .env.example .env
+```
+
+For the automated demonstration, run the smoke test below on an empty engine before starting any other worker. For interactive use, deploy the BPMN and **both HTML forms together** from the repository root.
+
+```powershell
+curl.exe --fail -F deployment-name=expenses -F "model=@workflow/diagram_1.bpmn" -F "submit=@workflow/spesen-einreichen.html" -F "review=@workflow/spesen-pruefen-filialleiter.html" http://127.0.0.1:8080/engine-rest/deployment/create
+.\.venv\Scripts\python worker.py
+```
+
+Start a local mail catcher in another terminal with `.\.venv\Scripts\python -m aiosmtpd -n -l 127.0.0.1:1025`. Open Tasklist at `http://127.0.0.1:8080/camunda/app/tasklist/default/` using your local engine user. Create the group `expense-reviewers` in Admin and assign the reviewer to it. Start **Spesenprüfung**, submit a synthetic claim with an address at `example.invalid`, claim the review task and complete it. Inspect the message in the mail catcher.
+
+## Environment variables
+
+| Variable | Purpose and default |
+| --- | --- |
+| CAMUNDA_URL | REST base URL, default http://127.0.0.1:8080/engine-rest |
+| CAMUNDA_USER, CAMUNDA_PASSWORD | Optional pair for an engine configured for REST basic authentication |
+| MISTRAL_API_KEY | Optional. An empty value enables a provider-free workflow |
+| MISTRAL_MODEL | Model ID, default mistral-small-latest |
+| SMTP_HOST, SMTP_PORT | Local catcher defaults, 127.0.0.1 and 1025. Port 465 uses implicit TLS |
+| SMTP_USER, SMTP_PASSWORD | Optional pair for an authenticated relay |
+| MAIL_FROM | Fixed sender, default expenses@example.invalid |
+| MAIL_DOMAIN | Exact permitted recipient domain, default example.invalid |
+
+## Testing and evaluation
+
+```powershell
+.\.venv\Scripts\python -m unittest discover -s tests -v
+.\.venv\Scripts\ruff check worker.py smoke.py tests
+.\.venv\Scripts\mypy worker.py
+.\.venv\Scripts\python -m compileall -q worker.py smoke.py tests
+.\.venv\Scripts\pip-audit -r requirements.txt --no-deps --disable-pip
+.\.venv\Scripts\python smoke.py
+```
+
+The last command requires a fresh local engine with no other worker or pending expense process. It deploys its own process, starts an in-memory SMTP receiver, completes synthetic tasks via REST, checks received messages and completion history, then removes its deployment. Use `--engine` and `--smtp-port` to override local endpoints.
+
+| Evaluation | Observed result | What it measures |
+| --- | --- | --- |
+| Mocked response contract | All 3 supported labels mapped correctly. All 10 malformed or unsupported payloads fell back to manual review | Parser and routing behavior with fixed fixtures |
+| Mocked provider failures | Empty choices, timeout and HTTP error each produced a manual-review notice | Failure handling |
+| Real local engine and SMTP | Both CHF 1,000 approval and CHF 1,001 rejection reached completed history and delivered the expected decision | Form-variable contract, worker, persistence and mail protocol with the model disabled |
+| Browser check | Submitted a synthetic claim and completed the review form in Chrome against Camunda Tasklist | Actual form rendering, variable binding and submission |
+
+No live model was evaluated. Classification accuracy, reviewer correction rate, end-to-end provider latency and cost per expense are unmeasured. A repeatable live evaluation would require an approved dated model, labeled synthetic cases and an agreed budget. Compare expected labels with outputs by class, and record observed latency and billed tokens per request.
+
+## Known limitations and future improvements
+
+Amounts are positive whole CHF. Fractional expenses, multiple currencies, receipt extraction, reimbursement and accounting integration are outside the implemented flow. The smoke test uses a local administrator-accessible engine and leaves role enforcement untested. The Python dependency audit covers the pinned runtime packages. The Java distribution requires a separate dependency and deployment assessment.
+
+Before wider deployment, validate employee identity and recipient ownership against an identity provider, restrict REST writes, implement idempotent notification delivery, verify retention, and test reviewer permissions with separate accounts. Before investing in more AI, compare a deterministic baseline with reviewer-confirmed labels. A result showing no measurable benefit would support keeping the provider disabled.
+
+## Contributors and project background
+
+Michael Eaton and the collaborator credited as **dthfan2007** developed the original vocational-school capstone together. The portfolio edition retains their process use case, external task topics and embedded forms. It changes the decision policy and worker implementation and adds the evaluation. The upstream repository has no repository-level license. Contributor approval and licensing remain open before public distribution. [Source and attribution](PROVENANCE.md)
+
