@@ -3,7 +3,7 @@
   <bpmn:process id="Process_01oywpu" name="Spesenprüfung" isExecutable="true" camunda:historyTimeToLive="7">
     <bpmn:startEvent id="Submit" name="Spesen einreichen" camunda:formKey="embedded:deployment:spesen-einreichen.html"/>
     <bpmn:serviceTask id="Assess" name="Zweck und Betrag prüfen" camunda:type="external" camunda:topic="VerifyExpenseAI"/>
-    <bpmn:userTask id="Review" name="Spesen prüfen" camunda:candidateGroups="expense-reviewers" camunda:formKey="embedded:deployment:spesen-pruefen-filialleiter.html"/>
+    <bpmn:userTask id="Review" name="Spesen prüfen" camunda:candidateGroups="expenseReviewers" camunda:formKey="embedded:deployment:spesen-pruefen-filialleiter.html"/>
     <bpmn:sendTask id="Notify" name="Entscheidung mitteilen" camunda:type="external" camunda:topic="SendMail"/>
     <bpmn:endEvent id="Done" name="Abgeschlossen" />
     <bpmn:sequenceFlow id="Flow0" sourceRef="Submit" targetRef="Assess"/>

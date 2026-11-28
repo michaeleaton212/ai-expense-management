@@ -100,11 +100,19 @@ class AssessmentTests(unittest.TestCase):
                 worker.assess(purpose, 1)
         post.assert_not_called()
 
-    @patch.dict(os.environ, {"MAIL_DOMAIN": "example.invalid"})
+    @patch.dict(
+        os.environ,
+        {
+            "MAIL_DOMAIN": "example.invalid",
+            "MAIL_ALLOWED_RECIPIENTS": "a@example.invalid",
+        },
+    )
     @patch("worker.smtplib.SMTP")
     def test_mail_boundary(self, smtp):
         for recipient, decision in [
             ("outside@example.org", "approve"),
+            ("other@example.invalid", "approve"),
+            ("a@example.invalid\r\nBcc: b@example.invalid", "approve"),
             ("a@example.invalid,b@example.invalid", "reject"),
             ("a@example.invalid", ""),
         ]:

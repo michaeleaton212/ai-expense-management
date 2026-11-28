@@ -55,9 +55,10 @@ def smoke(base: str, port: int) -> None:
             (1000, "approve", "genehmigt", "konfiguriert"),
             (1001, "reject", "abgelehnt", "1000 CHF"),
         ]:
+            recipient = decision + "@example.invalid"
             inputs = {
                 "mitarbeiterName": "Synthetic Tester",
-                "mitarbeiterEmail": "demo@example.invalid",
+                "mitarbeiterEmail": recipient,
                 "spesenZweck": "Synthetic rail fare",
                 "spesenBetrag": amount,
             }
@@ -91,7 +92,7 @@ def smoke(base: str, port: int) -> None:
             )
             run_once(client, base, "expense-smoke")
             mail = message_from_bytes(inbox.mail.get(timeout=3))
-            assert mail["To"] == "demo@example.invalid"
+            assert mail["To"] == recipient
             assert expected in mail.get_payload(decode=True).decode()
             assert (
                 api("GET", f"/history/process-instance/{instance}").json()["state"]
@@ -121,6 +122,7 @@ if __name__ == "__main__":
             "SMTP_USER": "",
             "SMTP_PASSWORD": "",
             "MAIL_DOMAIN": "example.invalid",
+            "MAIL_ALLOWED_RECIPIENTS": "approve@example.invalid,reject@example.invalid",
             "MAIL_FROM": "expenses@example.invalid",
         },
     ):

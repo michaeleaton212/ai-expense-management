@@ -128,12 +128,20 @@ def notify(recipient: Any, decision: Any) -> None:
         r"[A-Za-z0-9_+.-]+@" + re.escape(domain), recipient, re.IGNORECASE | re.ASCII
     ):
         raise ValueError("Invalid recipient")
+    allowed = {
+        address.strip()
+        for address in os.getenv(
+            "MAIL_ALLOWED_RECIPIENTS", "demo@example.invalid"
+        ).split(",")
+    }
+    if recipient not in allowed:
+        raise ValueError("Recipient is outside the configured mailbox list")
     if decision not in ("approve", "reject"):
         raise ValueError("Missing review decision")
     message = EmailMessage()
     message["From"] = os.getenv("MAIL_FROM", "expenses@example.invalid")
     message["To"] = recipient
-    message["Subject"] = "Entscheidung zur Spesenabrechnung"
+    message["Subject"] = "[Synthetic test] Entscheidung zur Spesenabrechnung"
     outcome = "genehmigt" if decision == "approve" else "abgelehnt"
     message.set_content(f"Ihre Spesenabrechnung wurde {outcome}.")
     host = os.getenv("SMTP_HOST", "127.0.0.1")
