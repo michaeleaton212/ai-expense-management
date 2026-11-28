@@ -32,7 +32,7 @@ TOPICS = {
     "SendMail": ["mitarbeiterEmail", "reviewDecision"],
 }
 LOCAL = {"127.0.0.1", "::1", "localhost"}
-OPENROUTER_MODEL = "mistralai/mistral-small-3.2-24b-instruct"
+OPENROUTER_MODEL = "anthropic/claude-haiku-5.5"
 PROVIDERS = {
     "mistral": ("https://api.mistral.ai/v1", "mistral-small-latest"),
     "openrouter": ("https://openrouter.ai/api/v1", OPENROUTER_MODEL),
@@ -40,13 +40,13 @@ PROVIDERS = {
 
 
 def assess(purpose: Any, amount: Any) -> str:
-    if not isinstance(purpose, str) or not 1 <= len(purpose.strip()) <= 500:
+    if not isinstance(purpose, str) or not purpose.strip() or len(purpose) > 500:
         raise ValueError("Invalid purpose")
     if type(amount) is not int or not 1 <= amount <= 2**63 - 1:
         raise ValueError("Invalid whole CHF amount")
     if amount > 1000:
         return "Betrag über 1000 CHF. Erweiterte Prüfung erforderlich."
-    provider = os.getenv("AI_PROVIDER", "mistral").strip().lower()
+    provider = os.getenv("AI_PROVIDER", "openrouter").strip().lower()
     if provider not in PROVIDERS:
         return "Keine KI-Bewertung konfiguriert. Manuell prüfen."
     base, default_model = PROVIDERS[provider]
@@ -78,11 +78,28 @@ def request_classification(
                 "content": json.dumps({"purpose": purpose, "CHF": amount}),
             },
         ],
-        "temperature": 0,
         "max_tokens": 40,
         "response_format": {"type": "json_object"},
     }
-    if routing is not None:
+    if base == PROVIDERS["openrouter"][0] and model == OPENROUTER_MODEL:
+        payload["response_format"] = {
+            "type": "json_schema",
+            "json_schema": {
+                "name": "expense_classification",
+                "strict": True,
+                "schema": {
+                    "type": "object",
+                    "properties": {"label": {"type": "string", "enum": list(LABELS)}},
+                    "required": ["label"],
+                    "additionalProperties": False,
+                },
+            },
+        }
+        payload["reasoning"] = {"enabled": False}
+        payload["provider"] = {**(routing or {}), "require_parameters": True}
+    else:
+        payload["temperature"] = 0
+    if routing is not None and "provider" not in payload:
         payload["provider"] = routing
     return requests.post(
         base + "/chat/completions",

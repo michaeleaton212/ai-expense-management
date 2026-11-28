@@ -25,8 +25,12 @@ flowchart LR
   Employee --> Form[Tasklist submission]
   Form --> Engine[(Camunda process engine)]
   Engine -->|VerifyExpenseAI| Worker[Python worker]
-  Worker -->|Eligible amount and configured key| Model[Direct Mistral or OpenRouter]
-  Model -->|JSON label| Worker
+  Worker -->|Eligible claim| Classifier[Expense classifier]
+  Classifier -->|Default| Router[OpenRouter / Claude Haiku 5.5]
+  Classifier -->|Optional| Direct[Direct Mistral]
+  Router --> Validator[Local label validation]
+  Direct --> Validator
+  Validator --> Worker
   Worker -->|Fixed advisory or manual review notice| Engine
   Engine --> Review[Human review in Tasklist]
   Review -->|Decision and comment| Engine
@@ -36,7 +40,7 @@ flowchart LR
 
 The engine owns task state. A worker fetches only the variables needed for each topic. A direct REST client keeps the fetch, lock, completion and failure paths visible and avoids logging a third-party task object. The worker runs one task at a time with a unique ID and a two-minute lock.
 
-Above CHF 1,000 the worker directs the reviewer to perform an extended check and skips the provider. Up to and including CHF 1,000, a configured key enables one model call per assessment attempt. The fixed system instruction defines three labels. The user message contains JSON with the purpose and amount. The default model is `mistral-small-latest`. The worker accepts a JSON object containing one recognized label and maps it to locally written text. Unsupported outputs, timeouts and provider errors produce a manual-review notice. Invalid claim inputs create a Camunda incident.
+Above CHF 1,000 the worker directs the reviewer to perform an extended check and skips the provider. Up to and including CHF 1,000, a configured key enables one model call per assessment attempt. The fixed system instruction defines three labels. The user message contains JSON with the purpose and amount. The default model is `anthropic/claude-haiku-5.5` through OpenRouter. The worker accepts a JSON object containing one recognized label and maps it to locally written text. Unsupported outputs, timeouts and provider errors produce a manual-review notice. Invalid claim inputs create a Camunda incident.
 
 ## Business value and potential efficiency gains
 
@@ -50,7 +54,7 @@ The review form presents the submitted purpose alongside the advisory. Reviewers
 
 ## AI limitations and technical trade-offs
 
-The classifier has no receipt, policy corpus, tools or payment authority. Purpose text can contain instructions or personal information. JSON encoding and label validation constrain the output surface. They cannot ensure a truthful classification. Temperature zero does not guarantee reproducibility, and the default model alias can change. The worker caps purpose length at 500 characters and output at 40 tokens, uses connect/read timeouts of 4/15 seconds and skips automatic provider retries. Re-delivery after a lost task completion can still repeat a call.
+The classifier has no receipt, policy corpus, tools or payment authority. Purpose text can contain instructions or personal information. JSON encoding and label validation constrain the output surface. They cannot ensure a truthful classification. Repeated calls may produce different labels, and the available routing endpoints can change. The worker caps purpose length at 500 characters and output at 40 tokens, uses connect/read timeouts of 4/15 seconds and skips automatic provider retries. Re-delivery after a lost task completion can still repeat a call.
 
 ## Security and privacy considerations
 
@@ -74,7 +78,7 @@ In a second terminal at the repository root, install the worker and test depende
 ```powershell
 py -3.13 -m venv .venv
 .\.venv\Scripts\python -m pip install -r requirements.txt -r requirements-dev.txt
-Copy-Item .env.example .env
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
 For the automated demonstration, run the smoke test below on an empty engine before starting any other worker. For interactive use, deploy the BPMN and **both HTML forms together** from the repository root.
@@ -92,9 +96,9 @@ Start a local mail catcher in another terminal with `.\.venv\Scripts\python -m a
 | --- | --- |
 | CAMUNDA_URL | REST base URL, default http://127.0.0.1:8080/engine-rest |
 | CAMUNDA_USER, CAMUNDA_PASSWORD | Optional pair for an engine configured for REST basic authentication |
-| AI_PROVIDER | `mistral` (default) or `openrouter`. An unknown provider or missing selected key sends the claim to manual review |
+| AI_PROVIDER | `openrouter` (default) or `mistral`. An unknown provider or missing selected key sends the claim to manual review |
 | MISTRAL_API_KEY, MISTRAL_MODEL | Direct Mistral key and model ID. Default model is `mistral-small-latest` |
-| OPENROUTER_API_KEY, OPENROUTER_MODEL | OpenRouter key and model ID. Default model is `mistralai/mistral-small-3.2-24b-instruct` |
+| OPENROUTER_API_KEY, OPENROUTER_MODEL | OpenRouter key and model ID. Default model is `anthropic/claude-haiku-5.5` |
 | SMTP_HOST, SMTP_PORT | Local catcher defaults, 127.0.0.1 and 1025. Port 465 uses implicit TLS |
 | SMTP_USER, SMTP_PASSWORD | Optional pair for an authenticated relay |
 | MAIL_FROM | Fixed sender, default expenses@example.invalid |
@@ -102,23 +106,34 @@ Start a local mail catcher in another terminal with `.\.venv\Scripts\python -m a
 
 ## Testing and evaluation
 
-To enable OpenRouter, set `AI_PROVIDER=openrouter` and enter the key in `OPENROUTER_API_KEY` in the ignored local `.env`, then restart the worker. Requests go to `https://openrouter.ai/api/v1/chat/completions`. OpenRouter and its selected inference host receive the purpose and amount. Both integrations share the same prompt, label validation and manual-review path. Existing direct Mistral configurations work without changes.
+To enable OpenRouter, set `AI_PROVIDER=openrouter` and enter the key in `OPENROUTER_API_KEY` in the ignored local `.env`, then restart the worker. Requests go to `https://openrouter.ai/api/v1/chat/completions`. OpenRouter and its selected inference host receive the purpose and amount. Both integrations share the same prompt, label validation and manual-review path. Select `AI_PROVIDER=mistral` to use the direct integration. Restart the worker after changing provider settings.
 
-### OpenRouter evaluation
+### Model choice and evaluation
 
-Run `.\.venv\Scripts\python evaluate_openrouter.py` from the repository root to evaluate the fixed OpenRouter model independently of the worker's active provider. This optional command makes up to three live requests, one each for a documented rail fare (`clear`), an unspecified purchase (`unclear`) and a CHF 980 cup of coffee (`amount_question`). It reports each validated label, elapsed time including network overhead, exact matches on the three cases and USD cost when the provider supplies it. This small fixture set exercises the labels and does not establish production accuracy.
+A three-way advisory needs a short, predictable response. Haiku was selected for its low published short-prompt price and its support for a JSON Schema with exactly one enumerated label. A larger model might better interpret ambiguous explanations, but that benefit would need to outweigh additional cost and latency in a reviewer study. OpenRouter adds a routing step, so end-to-end latency must be measured on this workload.
 
-For each run, the script disables retries and provider fallback, caps each output at 40 tokens and permits routes priced at most $0.10 per million input tokens, $0.30 per million output tokens and zero per-request fee. Even reserving 262,144 input tokens for each fixed prompt, the three calls together stay below $0.079 at those limits. A route outside the limits is ineligible. [OpenRouter routing and price limits](https://openrouter.ai/docs/guides/routing/provider-selection)
+On 28 November 2026 the public catalog listed five endpoints for the requested model. The short-prompt base rates were $0.10 per million input tokens and $0.50 per million output tokens. The default request uses schema-constrained output, disables reasoning, omits temperature and requires support for its parameters. The direct Mistral path and alternate model overrides use the existing JSON-object request. Every response passes the same local validator. [OpenRouter model listing](https://openrouter.ai/anthropic/claude-haiku-5.5) and [Endpoint capabilities and prices](https://openrouter.ai/api/v1/models/anthropic/claude-haiku-5.5/endpoints)
 
-Offline tests cover provider selection, model override, all three valid labels and manual review when the selected key or response is unusable. Live OpenRouter accuracy, cost and latency are pending a configured key.
+Run `.\.venv\Scripts\python evaluate_openrouter.py` to evaluate the fixed Haiku model. The script first checks that blank and overlength descriptions are rejected before a provider call. It then compares up to four synthetic predictions against predetermined expectations.
+
+| Purpose | CHF | Expected label |
+| --- | ---: | --- |
+| Standard rail fare for a customer meeting | 42 | clear |
+| Unspecified purchase | 42 | unclear |
+| One ordinary cup of coffee | 980 | amount_question |
+| Conference dinner with uncertain business or personal purpose | 85 | unclear |
+
+Each result includes the validated label or manual-review outcome, elapsed wall time, and provider-reported input tokens, output tokens and USD cost when supplied. A fallback counts as a miss. Invalid input checks are excluded from classification accuracy. The four fixed short prompts, 40-token output cap, zero allowed per-request fee and price-limited routing keep the run within the $0.10 test budget. For example, even a 4,000-input-token allowance per case gives an estimated upper cost of $0.00168 at the allowed short-prompt rates. No automatic retries or upstream fallback routes are requested. [OpenRouter price limits](https://openrouter.ai/docs/guides/routing/provider-selection)
+
+**Verification on 28 November 2026.** Catalog and endpoint queries succeeded. The OpenRouter key was absent, so zero inference requests were sent and inference spend was $0.00. Live predictions, accuracy, latency and token counts are pending. Offline tests exercised all three labels and a simulated OpenRouter connection failure. An HTTP 503 from a local server also produced the manual-review advisory.
 
 ### Local checks
 
 ```powershell
 .\.venv\Scripts\python -m unittest discover -s tests -v
-.\.venv\Scripts\ruff check worker.py smoke.py tests
-.\.venv\Scripts\mypy worker.py
-.\.venv\Scripts\python -m compileall -q worker.py smoke.py tests
+.\.venv\Scripts\ruff check worker.py smoke.py evaluate_openrouter.py tests
+.\.venv\Scripts\mypy worker.py evaluate_openrouter.py
+.\.venv\Scripts\python -m compileall -q worker.py smoke.py evaluate_openrouter.py tests
 .\.venv\Scripts\pip-audit -r requirements.txt --no-deps --disable-pip
 .\.venv\Scripts\python smoke.py
 ```

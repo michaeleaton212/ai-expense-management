@@ -12,7 +12,6 @@ class AssessmentTests(unittest.TestCase):
     @patch.dict(
         os.environ,
         {
-            "AI_PROVIDER": "openrouter",
             "OPENROUTER_API_KEY": "router-fixture",
             "MISTRAL_API_KEY": "direct-fixture",
         },
@@ -28,9 +27,18 @@ class AssessmentTests(unittest.TestCase):
             args, kwargs = post.call_args
             self.assertEqual(args[0], "https://openrouter.ai/api/v1/chat/completions")
             self.assertEqual(kwargs["json"]["model"], worker.OPENROUTER_MODEL)
+            schema = kwargs["json"]["response_format"]["json_schema"]
+            self.assertEqual(
+                set(schema["schema"]["properties"]["label"]["enum"]), set(worker.LABELS)
+            )
+            self.assertTrue(schema["strict"])
+            self.assertNotIn("temperature", kwargs["json"])
             self.assertEqual(
                 kwargs["headers"]["Authorization"], "Bearer router-fixture"
             )
+        post.side_effect = requests.ConnectionError()
+        self.assertIn("Manuell", worker.assess("Synthetic expense", 42))
+        post.side_effect = None
         os.environ["OPENROUTER_MODEL"] = "custom-model"
         post.return_value.json.return_value = {"choices": []}
         self.assertIn("Manuell", worker.assess("Synthetic expense", 42))
@@ -42,7 +50,11 @@ class AssessmentTests(unittest.TestCase):
         self.assertIn("Manuell", worker.assess("Synthetic expense", 42))
         post.assert_not_called()
 
-    @patch.dict(os.environ, {"MISTRAL_API_KEY": "synthetic-fixture"}, clear=True)
+    @patch.dict(
+        os.environ,
+        {"AI_PROVIDER": "mistral", "MISTRAL_API_KEY": "synthetic-fixture"},
+        clear=True,
+    )
     @patch("worker.requests.post")
     def test_response_contract(self, post):
         cases = [
