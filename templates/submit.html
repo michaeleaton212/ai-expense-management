@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}Submit an expense{% endblock %}
+{% block body %}
+    <p class="kicker">Employee workspace</p>
+    <h1>Submit an expense</h1>
+    <p class="intro">Send your expense details and receipt to finance for review.</p>
+    <div class="layout">
+        <form class="panel" method="post" enctype="multipart/form-data">
+            <input type="hidden" name="csrf" value="{{ session.csrf }}">
+            <input type="hidden" name="token" value="{{ token }}">
+            {% if error %}
+                <p role="alert">{{ error }}</p>
+            {% endif %}
+            {% macro input(label,name,type='text',max=100) %}
+                <label>{{ label }}<input name="{{ name }}"
+                                         type="{{ type }}"
+                                         maxlength="{{ max }}"
+                                         value="{{ request.form.get(name,'') }}"
+                                         {% if type=='date' %}max="{{ today }}"{% endif %}
+                                         {% if name=='amount' %}step=".01" min=".01"{% endif %}
+                                         required>
+                </label>
+            {% endmacro %}
+            <h2>Employee details</h2>
+            <div class="grid">{{ input('Full name','name',max=80) }}{{ input('Employee email', 'email', 'email', 254) }}</div>
+            <h2>Expense details</h2>
+            <div class="grid">
+                {{ input('Merchant', 'merchant') }}{{ input('Expense date', 'date', 'date') }}
+                <label>
+                    Category<select name="category">
+                    {% for k in policy.category_limits %}
+                        <option {% if request.form.category==k %}selected{% endif %}>{{ k }}</option>
+                    {% endfor %}
+                    </select>
+                </label>
+                <div class="money">
+                    {{ input('Amount', 'amount', 'number') }}<label>Currency<select name="currency">
+                    {% for k in policy.currencies %}
+                        <option {% if request.form.currency==k %}selected{% endif %}>{{ k }}</option>
+                    {% endfor %}
+                    </select>
+                    </label>
+                </div>
+            </div>
+            <label>
+                Business purpose<textarea name="purpose"
+                                          required
+                                          maxlength="500"
+                                          placeholder="What business activity did this expense support?">{{request.form.get('purpose','')}}</textarea>
+            </label>
+            <label>
+                Receipt<input name="receipt" type="file" accept=".pdf,.png,.jpg,.jpeg">
+            </label>
+            <small>Single-page PDF, PNG or JPEG · up to 3 MB</small>
+            <label>
+                Additional information <small>Optional</small>
+                <textarea name="notes" maxlength="500">{{request.form.get('notes','')}}</textarea>
+            </label>
+            <button>Submit claim &nbsp; →</button>
+        </form>
+        <aside>
+            <p class="kicker">Submission guide</p>
+            <h2>Before you submit</h2>
+            <p>Use synthetic details and an email address authorized for this demo.</p>
+            <hr>
+            <h3>Receipt visibility</h3>
+            <p>Include the merchant, date, currency and final total. Missing receipts are flagged for manual inspection.</p>
+            <hr>
+            <h3>Who reviews it?</h3>
+            <p>Claude reads the receipt when available. A human reviewer makes the decision and explains it by email.</p>
+        </aside>
+    </div>
+{% endblock %}

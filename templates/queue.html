@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block body %}
+    <p class="kicker">Finance operations</p>
+    <h1>Review desk</h1>
+    <p class="intro">Inspect receipt evidence and record expense decisions.</p>
+    <section class="stats">
+        {% for key in ['Submitted','Pending','Approved','Rejected','Flagged'] %}
+            <div>
+                <small>{{ key }}</small>
+                <strong>{{ stats.get(key,0) }}</strong>
+            </div>
+        {% endfor %}
+    </section>
+    <section class="panel">
+        <h2>Claims register</h2>
+        <form class="filters">
+            <label>
+                Search<input type="search"
+                             name="q"
+                             placeholder="Reference, employee or merchant"
+                             value="{{ q }}">
+            </label>
+            <label>
+                Status<select name="status">
+                <option value="">All claims</option>
+                {% for s in ['Pending','Approved','Rejected','Flagged'] %}
+                    <option {% if status==s %}selected{% endif %}>{{ s }}</option>
+                {% endfor %}
+                </select>
+            </label>
+            <button>Filter</button>
+        </form>
+        <div class="scroll">
+            <table>
+                <thead>
+                    <tr>
+                        {% for h in ['Reference','Employee / merchant','Expense','Status','Review signal'] %}
+                            <th>{{ h }}</th>
+                        {% endfor %}
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for r,c in rows %}
+                        <tr>
+                            <td>
+                                <a href="{{ url_for('detail',ref=r.ref) }}">{{ r.ref }}</a>
+                            </td>
+                            <td>
+                                {{ c.name }}<small>{{ c.merchant }}</small>
+                            </td>
+                            <td>{{ c.currency }} {{ c.amount }}</td>
+                            <td>
+                                <span class="tag">{{ r.status }}</span>
+                            </td>
+                            <td>{{'Flagged' if r.flagged else 'Standard'}}</td>
+                        </tr>
+                    {% else %}
+                        <tr>
+                            <td colspan="5">No matching claims.</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+{% endblock %}

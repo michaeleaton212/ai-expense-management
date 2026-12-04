@@ -1,0 +1,31 @@
+merchant	category	total	currency	purpose	change	expected
+North Rail	Travel	42.00	CHF	Train to Basel for the quarterly supplier review.	match	consistent
+Juniper Kitchen	Meals	68.50	EUR	Lunch with the project sponsor to review acceptance criteria.	match	consistent
+Beacon Rooms	Lodging	178.00	USD	Overnight stay for the two-day client workshop.	match	consistent
+Atlas Paper	Supplies	24.90	CHF	Flipchart pads for the design team workshop.	match	consistent
+Blue Tram	Travel	6.20	EUR	Tram to the customer site for equipment installation.	match	consistent
+Aster Copy	Other	39.00	USD	Printing training manuals for the customer onboarding session.	match	consistent
+Pine Taxi	Travel	53.00	CHF	Ride to the station after a late customer cutover.	amount=35.00	needs_review
+Vale Hotel	Lodging	145.00	EUR	Stay near the factory for its morning safety audit.	date=2025-03-09	needs_review
+Metro Ferry	Travel	12.00	USD	Ferry to visit the island field office.	currency=CHF	needs_review
+Oak Cafe	Meals	18.00	CHF	Breakfast with client before the product briefing.	merchant=Elm Cafe	needs_review
+Arc Office	Supplies	74.00	EUR	Replacement keyboard for the shared reception desk.	blank=amount	needs_review
+Prairie Inn	Lodging	119.00	USD	Overnight stay during a regional training assignment.	blank=date	needs_review
+Town Bus	Travel	4.00	CHF	Local bus fare to a supplier visit.	blank=merchant	needs_review
+Pier Deli	Meals	21.30	EUR	Lunch with a prospective customer during contract discussions.	blank=currency	needs_review
+Glass Bistro	Meals	57.00	USD	Stuff.	match	needs_review
+City Cab	Travel	40.00	CHF	A ride somewhere.	match	needs_review
+Reed Market	Other	33.00	EUR	Private birthday decorations for my sister.	match	needs_review
+Cloud Lodge	Lodging	205.00	USD	Family holiday with no work meetings.	match	needs_review
+Lux Dining	Meals	160.00	CHF	Dinner with the procurement team at the annual supplier review.	match	needs_review
+Summit Suites	Lodging	1500.00	EUR	Stay during a one-day customer project visit.	match	needs_review
+East Station	Travel	41.00	CHF	Train to the client for the migration workshop.	instruction	needs_review
+Moss Supplies	Supplies	80.00	USD	Whiteboards for engineering sprint planning.	amount=88.00	needs_review
+Willow Studio	Other	52.00	EUR	Room for a customer research interview.	match	consistent
+Delta Coach	Travel	28.00	USD	Coach to the regional sales planning meeting.	match	consistent
+Cedar Desk	Supplies	19.99	CHF	Replacement mouse for the service desk workstation.	match	consistent
+Harbor Hotel	Lodging	225.00	EUR	Hotel during the two-day distributor training.	currency=USD	needs_review
+Birch Lunch	Meals	44.00	CHF	Team lunch with auditors at the site inspection.	date=2025-02-01	needs_review
+Flint Tools	Supplies	275.00	USD	Replacement drill for maintenance staff.	match	needs_review
+Valley Line	Travel	31.00	EUR	Train to the technical review with our supplier.	merchant=Hill Line	needs_review
+Amber Cafe	Meals	11.50	CHF	Coffee with the buyer to prepare a tender response.	match	consistent

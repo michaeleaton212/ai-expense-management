@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block body %}
+    <div class="narrow">
+        <p class="kicker">Finance operations</p>
+        <h1>Reviewer sign-in</h1>
+        <form class="panel" method="post">
+            <input type="hidden" name="csrf" value="{{ session.csrf }}">
+            {% if error %}
+                <p role="alert">{{ error }}</p>
+            {% endif %}
+            <label>
+                Reviewer password<input type="password"
+                                        name="password"
+                                        autocomplete="current-password"
+                                        required>
+            </label>
+            <button>Open review desk →</button>
+        </form>
+    </div>
+{% endblock %}

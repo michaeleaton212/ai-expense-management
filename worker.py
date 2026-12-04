@@ -122,7 +122,7 @@ def validated_label(response: requests.Response) -> str:
     return data["label"]
 
 
-def notify(recipient: Any, decision: Any) -> None:
+def validate_recipient(recipient: Any) -> None:
     domain = os.getenv("MAIL_DOMAIN", "example.invalid")
     if not isinstance(recipient, str) or not re.fullmatch(
         r"[A-Za-z0-9_+.-]+@" + re.escape(domain), recipient, re.IGNORECASE | re.ASCII
@@ -136,6 +136,10 @@ def notify(recipient: Any, decision: Any) -> None:
     }
     if recipient not in allowed:
         raise ValueError("Recipient is outside the configured mailbox list")
+
+
+def notify(recipient: Any, decision: Any) -> None:
+    validate_recipient(recipient)
     if decision not in ("approve", "reject"):
         raise ValueError("Missing review decision")
     message = EmailMessage()
@@ -144,6 +148,10 @@ def notify(recipient: Any, decision: Any) -> None:
     message["Subject"] = "[Synthetic test] Entscheidung zur Spesenabrechnung"
     outcome = "genehmigt" if decision == "approve" else "abgelehnt"
     message.set_content(f"Ihre Spesenabrechnung wurde {outcome}.")
+    send_message(message)
+
+
+def send_message(message: EmailMessage) -> None:
     host = os.getenv("SMTP_HOST", "127.0.0.1")
     port = int(os.getenv("SMTP_PORT", "1025"))
     user, password = os.getenv("SMTP_USER"), os.getenv("SMTP_PASSWORD")

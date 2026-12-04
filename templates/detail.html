@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block body %}
+    <p class="kicker">
+        <a href="/review">← Review desk</a> &nbsp; / &nbsp; {{ r.ref }}
+    </p>
+    <h1>{{ c.merchant }}</h1>
+    <p class="intro">
+        {{ c.currency }} {{ c.amount }} &nbsp; · &nbsp; {{ c.category }} &nbsp; <span class="tag">{{ r.status }}</span>
+    </p>
+    <div class="layout">
+        <div>
+            <section class="panel">
+                <h2>Claim &amp; receipt</h2>
+                <dl>
+                    {% for key in ['name','email','date','purpose','notes'] %}
+                        <dt>{{ key|capitalize }}</dt>
+                        <dd>
+                            {{ c[key] or '—' }}
+                        </dd>
+                    {% endfor %}
+                </dl>
+                {% if r.has_receipt %}
+                    <a href="{{ url_for('receipt',ref=r.ref) }}">
+                        <img class="receipt"
+                             src="{{ url_for('receipt',ref=r.ref) }}"
+                             alt="Uploaded receipt rendered as an image">
+                    </a>
+                {% endif %}
+            </section>
+            <section class="panel">
+                <h2>Receipt assessment</h2>
+                <p>{{ r.analysis_note }}</p>
+                {% if ai %}
+                    <p class="tag">{{ ai.recommendation|replace('_', ' ') }}</p>
+                    <p>{{ ai.evidence }}</p>
+                    <dl>
+                        {% for key in ['merchant','date','amount','currency'] %}
+                            <dt>{{ key|capitalize }}</dt>
+                            <dd>
+                                {{ ai[key] or 'Unreadable' }}
+                            </dd>
+                        {% endfor %}
+                    </dl>
+                    <h3>Missing or mismatched fields</h3>
+                    <p>{{ issues|join(", ") or 'None identified' }}</p>
+                {% endif %}
+                <h3>Policy and duplicate checks</h3>
+                <p>{{ rules|join(" · ") or 'No violations identified' }}</p>
+            </section>
+        </div>
+        <div>
+            <section class="panel">
+                <h2>Reviewer decision</h2>
+                {% if r.status=="Pending" %}
+                    <form method="post" action="{{ url_for('decide',ref=r.ref) }}">
+                        <input type="hidden" name="csrf" value="{{ session.csrf }}">
+                        <label>
+                            Decision explanation<textarea name="reason" required maxlength="500">
+</textarea>
+                        </label>
+                        <small>Sent to the employee with your decision.</small>
+                        <div class="actions">
+                            <button name="decision" value="Approved">Approve</button>
+                            <button class="secondary" name="decision" value="Rejected">Reject</button>
+                        </div>
+                    </form>
+                {% else %}
+                    <h3>{{ r.status }}</h3>
+                    <p>{{ r.reason }}</p>
+                    <small>{{ r.mail }}</small>
+                {% endif %}
+            </section>
+            <section class="panel">
+                <h2>History</h2>
+                {% for item in history %}
+                    <p>
+                        <small>{{ item.at }} UTC</small>{{ item.event }}
+                    </p>
+                {% endfor %}
+            </section>
+        </div>
+    </div>
+{% endblock %}

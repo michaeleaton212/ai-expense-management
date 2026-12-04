@@ -16,7 +16,7 @@ from worker import LOCAL, run_once
 
 class Inbox:
     def __init__(self):
-        self.mail = Queue()
+        self.mail: Queue[bytes] = Queue()
 
     async def handle_DATA(self, server, session, envelope):
         self.mail.put(envelope.content)
@@ -93,7 +93,8 @@ def smoke(base: str, port: int) -> None:
             run_once(client, base, "expense-smoke")
             mail = message_from_bytes(inbox.mail.get(timeout=3))
             assert mail["To"] == recipient
-            assert expected in mail.get_payload(decode=True).decode()
+            body = mail.get_payload(decode=True)
+            assert isinstance(body, bytes) and expected in body.decode()
             assert (
                 api("GET", f"/history/process-instance/{instance}").json()["state"]
                 == "COMPLETED"

@@ -1,196 +1,117 @@
-# AI expense management
+# Expense Desk
 
-This portfolio prototype routes employee expense claims in whole Swiss francs through Camunda and gives reviewers a short advisory from Claude Haiku 5.5 via OpenRouter. The employee supplies a business purpose and email address. A reviewer examines the claim, records a decision, and triggers an email to the submitted, allowlisted mailbox. The application uses German-language forms and supports a fully local demonstration with the model disabled.
+An employee submits an expense and a receipt. Finance sees the original claim alongside a rendered copy of the receipt, Claude’s extracted fields, and policy checks. A reviewer approves or rejects the claim and writes the explanation the employee receives. The standalone application runs locally with Python and SQLite. It has no payment integration.
 
-In a four-case synthetic evaluation, Claude returned the expected label four times. Separate browser tests exercised both decisions with live inference; the recipient confirmed that both external test messages arrived. The [evaluation results](#model-choice-and-evaluation) give the fixtures, latency, token counts and costs.
+![Review desk with eight synthetic claims and their review signals](docs/review.png)
 
-![Synthetic expense submission in Camunda Tasklist](docs/submission.png)
+## Try it locally
 
-## Business problem and proposed solution
+From a fresh checkout with [uv](https://docs.astral.sh/uv/) installed, run this command in a terminal. It selects Python 3.13 and installs the pinned application dependencies.
 
-A finance team needs a consistent record of who submitted a claim, why it was incurred and how it was resolved. An amount threshold is easy to check in code. A short explanation of a purchase is harder to interpret. The application separates these tasks so a model outage leaves the reviewer able to work.
+```sh
+git clone https://github.com/michaeleaton212/ai-expense-management.git
+cd ai-expense-management
+uv run --python 3.13 --with-requirements requirements.txt app.py
+```
 
-## Key features and technology stack
+Choose a reviewer password of at least 12 characters at the hidden prompt. Open **http://127.0.0.1:8000**. Submit a synthetic claim using **demo@example.invalid**. Keep its reference, open **Review desk**, and sign in with the password you chose. Claims survive restarts in the ignored `data/claims.sqlite`. Restarting signs out reviewers.
 
-| Component | Responsibility |
-| --- | --- |
-| Camunda 7 Run and BPMN 2.0 | Persist workflow state, assign a user task, record its completion and coordinate external tasks |
-| Embedded HTML forms in Tasklist | Capture the employee, contact address, purpose and whole CHF amount. Show the reviewer the claim and collect a decision and comment |
-| Python 3.13, Requests and python-dotenv | Poll the engine REST API, validate inputs and call the optional model endpoint |
-| Direct Mistral or OpenRouter Chat Completions | Classify the purpose for eligible claims through the configured provider |
-| SMTP | Deliver a short decision message to a single address in the configured domain |
+For receipt inference, copy `.env.example` to `.env`, set `OPENROUTER_API_KEY` locally and restart. An empty key leaves claims available for manual inspection. For email, start the local SMTP receiver in a second terminal **before recording a decision**. It displays synthetic messages locally.
 
-## System architecture and AI data flow
+```sh
+uv run --python 3.13 --with aiosmtpd==1.4.6 python -m aiosmtpd -n -l 127.0.0.1:1025
+```
+
+For a conventional Python installation, create and activate a Python 3.13 virtual environment, then run `python -m pip install -r requirements.txt` and `python app.py`. Configure an optional persistent reviewer password with `REVIEWER_PASSWORD`.
+
+## Submit and review
+
+1. Enter the employee name and authorized email, expense date, merchant, category, amount, currency and business purpose. Add notes if needed. Upload a single-page PDF, PNG or JPEG up to 3 MB. A missing receipt creates a policy flag. A corrupt file produces a validation error and can be replaced or omitted.
+2. Submission returns a unique reference and current status. Replaying the same submission returns the existing reference. A fresh submission with matching expense details or identical rendered pixels creates a flagged claim for investigation.
+3. Finance searches the register by employee, reference or merchant and filters by status or flag. The dashboard counts claims across statuses. Open a reference to see the uploaded evidence, model extraction, discrepancies, policy findings and event history. The register displays the latest 200 matching claims.
+4. Enter an explanation and record a decision. The app commits the decision before attempting SMTP. The message includes the employee name, reference, amount, currency, decision, reviewer explanation and next step. The reviewer sees whether SMTP accepted the message or delivery is unconfirmed.
+
+![Employee expense submission form](docs/submission.png)
+
+## Architecture and authority
 
 ```mermaid
 flowchart LR
-  Employee --> Form[Tasklist submission]
-  Form --> Engine[(Camunda process engine)]
-  Engine -->|VerifyExpenseAI| Worker[Python worker]
-  Worker -->|Eligible claim| Classifier[Expense classifier]
-  Classifier -->|Default| Router[OpenRouter / Claude Haiku 5.5]
-  Classifier -->|Optional| Direct[Direct Mistral]
-  Router --> Validator[Local label validation]
-  Direct --> Validator
-  Validator --> Worker
-  Worker -->|Fixed advisory or manual review notice| Engine
-  Engine --> Review[Human review in Tasklist]
-  Review -->|Decision and comment| Engine
-  Engine -->|SendMail| Worker
-  Worker -->|Allowlisted submitted address and decision| SMTP[SMTP relay]
-  SMTP --> Mailbox[Employee mailbox]
+    E[Employee browser] --> W[Flask / Waitress on loopback]
+    W --> P[Validate fields and normalize receipt]
+    P --> DB[(SQLite claim and audit history)]
+    P --> R[Python policy checks]
+    P --> A[OpenRouter / Claude Haiku]
+    A --> V[Validate schema and compare fields]
+    R --> DB
+    V --> DB
+    DB --> D[Authenticated review desk]
+    D --> H[Human decision and explanation]
+    H --> DB
+    H --> M[Allowlisted SMTP notification]
+    M --> DB
 ```
 
-Camunda 7 Run 7.24.0 supplies Tasklist, process persistence, reviewer assignment and the external-task REST API. The full application requires the engine. The standalone classifier evaluation and Python unit tests run without it.
+**Deterministic checks.** The server validates dates, required fields, recipient, supported currency and positive two-decimal amounts. Edit `policy.json` and restart to configure currencies, category caps, the overall cap and the mandatory-receipt flag. Caps apply numerically in each listed currency. There is no exchange-rate conversion. SQLite serializes duplicate checks and claim insertion. The same employee, merchant, date, amount and currency or a reused receipt digest raises a flag.
 
-The engine owns task state. A worker fetches only the variables needed for each topic. The worker runs one task at a time with a unique ID and a two-minute lock.
+**Model boundary.** The original project used Haiku for short text classifications. The standalone application uses the same configured model, `anthropic/claude-haiku-5.5`, for bounded visual extraction and advisory review. On December 4, 2026, the OpenRouter catalog advertised text, image and file input plus structured outputs. We exercised Chat Completions with image input. Single-page PDFs are rasterized locally so Claude and the reviewer see the same pixels. The app requests a strict schema, validates it locally, and compares the returned merchant, date, currency and amount in Python. Missing or conflicting evidence stays visible even if the recommendation says “consistent.” [Model catalog](https://openrouter.ai/api/v1/models) · [PDF input options](https://openrouter.ai/docs/guides/overview/multimodal/pdfs)
 
-Above CHF 1,000 the worker directs the reviewer to perform an extended check and skips the provider. Up to and including CHF 1,000, a configured key enables one model call per assessment attempt. The fixed system instruction defines three labels. The user message contains JSON with the purpose and amount. The default model is `anthropic/claude-haiku-5.5` through OpenRouter. The worker accepts a JSON object containing one recognized label and maps it to locally written text. Unsupported outputs, timeouts and provider errors produce a manual-review notice. Invalid claim inputs create a Camunda incident.
+**Model choice.** Haiku provided multimodal input and strict JSON at a low measured cost for this narrow task. A fixed model ID, bounded output and capped route prices make the experiment reproducible within a small budget. No comparative benchmark established that Haiku outperforms other models. The image, submitted transaction fields, purpose and policy go to OpenRouter and its inference provider. Name, email and optional notes are excluded from the structured prompt. Receipt pixels and purpose text can still contain identifiers. Use synthetic inputs only.
 
-## Business value and potential efficiency gains
+**Human authority.** The model has no tools, database credentials, SMTP access or decision endpoint. Its output cannot send an email or change claim status. Prompt instructions treat receipt and claim content as untrusted. Schema validation constrains shape. It cannot establish that the extracted facts are correct or that a receipt is authentic. A timeout, missing key, invalid response or uncertain field leaves the human review path available.
 
-A reviewer can find the reason, amount and decision history in one process. A short cue may help identify claims that need clarification. The threshold avoids paying for model calls on claims that already warrant extended review. These are design hypotheses. A pilot would compare reviewer time, correction frequency and decision agreement against the same workflow with the model disabled.
+![Claim detail showing a PDF rendered as pixels alongside a live Claude assessment](docs/evidence.png)
 
-## Human-in-the-loop considerations
+## Evaluation and verification
 
-The review form presents the submitted purpose alongside the advisory. Reviewers check the underlying evidence and company policy, then choose approval or rejection and enter a reason. A vague description can describe a legitimate purchase. A detailed description can describe an ineligible one. Receipt inspection and policy lookup take place outside this application.
+The previous four-case evaluation measured text classification. The receipt evaluation defines 30 expected recommendations and per-field reference values before inference. It includes clean claims, changed totals, dates, currencies and merchants, missing fields, category and global policy limits, ambiguous or personal purposes and an instruction embedded in receipt pixels. Fixtures use a common synthetic layout. The renderer receives the receipt reference values independently of changes applied to the submitted claim. [Frozen cases](evaluation_cases.tsv) · [Harness](evaluate_receipts.py) · [Per-case measurements](docs/evaluation.json)
 
-![Reviewer deciding a synthetic claim](docs/review.png)
-
-## AI limitations and technical trade-offs
-
-The classifier has no receipt, policy corpus, tools or payment authority. Purpose text can contain instructions or personal information. JSON encoding and label validation constrain the output surface. They cannot ensure a truthful classification. Repeated calls may produce different labels, and the available routing endpoints can change. The worker caps purpose length at 500 characters and output at 40 tokens, uses connect/read timeouts of 4/15 seconds and skips automatic provider retries. Re-delivery after a lost task completion can still repeat a call.
-
-## Security and privacy considerations
-
-Use synthetic claims in this demo. The model receives the purpose and amount. Free text can still contain personal details. Camunda stores identity, email, review notes and process history. Its seven-day history TTL requires functioning engine history cleanup, and backups need their own retention policy. Email includes the decision only. The worker reads the recipient from the submitted process variable, then verifies the domain and exact mailbox against local configuration.
-
-Run the engine on loopback. The sample distribution's REST API can be accessible without authentication. The reviewer group is a task assignment mechanism. Configure engine authentication, authorization grants, reviewer membership and separation of duties before any shared use. The worker supports basic authentication and requires HTTPS for remote engine endpoints. External SMTP requires verified TLS. Review delivery status before retrying a mail incident. SMTP acceptance followed by a lost task acknowledgement can produce duplicate messages.
-
-The portfolio excludes upstream history, expense documents, databases and local configuration. Keep secrets in a local environment file or a deployment secret store. Camunda 7 Community Edition has reached end of maintenance. The version used here is appropriate for an isolated demonstration. A shared service needs a supported runtime. [Camunda lifecycle announcement](https://camunda.com/blog/2025/02/camunda-7-enterprise-end-of-life-extension/)
-
-## Local installation and setup
-
-The following PowerShell commands assume Windows, Python 3.13 and Java 21. Extract [Camunda 7 Run 7.24.0](https://downloads.camunda.cloud/release/camunda-bpm/run/7.24/camunda-bpm-run-7.24.0.zip) outside this checkout. From the extracted distribution, start a **dedicated local engine**.
-
-```powershell
-$env:SERVER_ADDRESS = '127.0.0.1'
-.\start.bat --webapps --rest
-```
-
-Clone the portfolio repository and install the worker and test dependencies in a second PowerShell terminal.
-
-```powershell
-git clone https://github.com/michaeleaton212/ai-expense-management.git
-cd ai-expense-management
-py -3.13 -m venv .venv
-.\.venv\Scripts\python -m pip install -r requirements.txt -r requirements-dev.txt
-if (!(Test-Path .env)) { Copy-Item .env.example .env }
-```
-
-For the automated demonstration, run the smoke test below on an empty engine before starting any other worker. For interactive use, deploy the BPMN and **both HTML forms together** from the repository root.
-
-```powershell
-curl.exe --fail -F deployment-name=expenses -F "model=@workflow/diagram_1.bpmn" -F "submit=@workflow/spesen-einreichen.html" -F "review=@workflow/spesen-pruefen-filialleiter.html" http://127.0.0.1:8080/engine-rest/deployment/create
-.\.venv\Scripts\python worker.py
-```
-
-In a third PowerShell terminal at the repository root, start the local mail receiver:
-
-```powershell
-.\.venv\Scripts\python -m aiosmtpd -n -l 127.0.0.1:1025
-```
-
-1. Open Camunda Admin using the local administrator configured in the distribution's `configuration/default.yml`. Create separate employee and reviewer users and the group `expenseReviewers`. Add the reviewer to that group.
-2. For the local demonstration, grant both users application ACCESS for `tasklist`, process-definition READ and CREATE_INSTANCE for `Process_01oywpu`, process-instance CREATE and filter READ. The isolated browser test used all resource IDs for the last two grants.
-3. Open `http://127.0.0.1:8080/camunda/app/tasklist/default/` in separate browser sessions. As the employee, start **Spesenprüfung** and submit a claim to `demo@example.invalid`. To include live Claude, enter `OPENROUTER_API_KEY` in the ignored local `.env` before starting the worker.
-4. As the reviewer, claim the task, inspect the advisory, choose a decision, add a comment and complete the task. Inspect the corresponding message in the local receiver.
-5. For real SMTP, configure the relay, sender, `MAIL_DOMAIN` and `MAIL_ALLOWED_RECIPIENTS` locally and restart the worker. The worker checks the submitted address against both the domain and the exact mailbox list. Identity binding, rate limiting and duplicate delivery protection remain deployment requirements.
-
-## Environment variables
-
-| Variable | Purpose and default |
+| Live receipt evaluation, December 4, 2026 | Result |
 | --- | --- |
-| CAMUNDA_URL | REST base URL, default http://127.0.0.1:8080/engine-rest |
-| CAMUNDA_USER, CAMUNDA_PASSWORD | Optional pair for an engine configured for REST basic authentication |
-| AI_PROVIDER | `openrouter` (default) or `mistral`. An unknown provider or missing selected key sends the claim to manual review |
-| MISTRAL_API_KEY, MISTRAL_MODEL | Direct Mistral key and model ID. Default model is `mistral-small-latest` |
-| OPENROUTER_API_KEY, OPENROUTER_MODEL | OpenRouter key and model ID. Default model is `anthropic/claude-haiku-5.5` |
-| SMTP_HOST, SMTP_PORT | Local catcher defaults, 127.0.0.1 and 1025. Port 465 uses implicit TLS |
-| SMTP_USER, SMTP_PASSWORD | Optional pair for an authenticated relay |
-| MAIL_FROM | Fixed sender, default expenses@example.invalid |
-| MAIL_DOMAIN | Exact permitted recipient domain, default example.invalid |
-| MAIL_ALLOWED_RECIPIENTS | Comma-separated exact, approved mailboxes. Defaults to demo@example.invalid |
+| Recommendation agreement | 28/30 (93.3%) |
+| Needs-review classification | 19 true positives, 9 true negatives, 1 false positive, 1 false negative |
+| Extracted fields including expected missing values | 120/120 exact matches |
+| Missing or discrepant fields from the Python comparison | 12 true positives, 0 false positives, 0 false negatives |
+| Invalid responses | 0/30 |
+| End-to-end model request latency | Mean 3.312 s, median 2.908 s, nearest-rank p95 7.409 s |
+| Provider usage | 31,407 input tokens, 4,848 output tokens, USD 0.0055647 |
 
-## Testing and evaluation
+Claude flagged the expected-consistent manual-printing claim and recommended consistency for a USD 275 drill against a supplies limit of 250. The Python rule flags the latter regardless of the recommendation. The sample is small, author-labelled and legible. It provides no estimate of field accuracy on phone photos, multilingual receipts, ambiguous exchange rates or real-world fraud.
 
-To enable OpenRouter, set `AI_PROVIDER=openrouter` and enter the key in `OPENROUTER_API_KEY` in the ignored local `.env`, then restart the worker. Requests go to `https://openrouter.ai/api/v1/chat/completions`. OpenRouter and its selected inference host receive the purpose and amount. Both integrations share the same prompt, label validation and manual-review path. Select `AI_PROVIDER=mistral` to use the direct integration. Restart the worker after changing provider settings.
+A real Chromium browser exercised matching and mismatched receipts, an excessive amount, missing evidence, a vague purpose, duplicate submission, a simulated provider timeout, both decisions, two recipients, embedded instructions and unauthorized reviewer access. Six additional live receipt calls cost USD 0.0012021. The standalone runs cost **USD 0.0067668** together. Rerunning the original four text cases matched 4/4 labels and added USD 0.0001607, bringing total live testing to **USD 0.0069275**. The local SMTP receiver accepted two messages. No external inbox was tested. Screenshots above come from this run. Camunda was stopped. Its separate legacy smoke test subsequently completed both decisions on a dedicated loopback engine.
 
-### Model choice and evaluation
+Nine automated tests passed, including persisted state after restart, submission replay, terminal decision replay, failed SMTP, validation, login throttling and invalid provider output. Ruff and mypy passed over all ten Python source and test files. Bandit reported no findings in the runtime modules. A pip-audit scan of the resolved Python runtime and test dependency set returned no known advisories on the verification date. This scan does not cover native PDFium internals or the legacy Java distribution.
 
-A three-way advisory needs a short, predictable response. Haiku was selected for its low published short-prompt price and its support for a JSON Schema with exactly one enumerated label. A larger model might better interpret ambiguous explanations, but that benefit would need to outweigh additional cost and latency in a reviewer study. OpenRouter adds a routing step, so end-to-end latency must be measured on this workload.
+### Reproduce the checks
 
-On 28 November 2026 the public catalog listed five endpoints for the requested model. The short-prompt base rates were $0.10 per million input tokens and $0.50 per million output tokens. The default request uses schema-constrained output, disables reasoning, omits temperature and requires support for its parameters. The direct Mistral path and alternate model overrides use the existing JSON-object request. Every response passes the same local validator. [OpenRouter model listing](https://openrouter.ai/anthropic/claude-haiku-5.5) and [Endpoint capabilities and prices](https://openrouter.ai/api/v1/models/anthropic/claude-haiku-5.5/endpoints)
+Run in an activated Python 3.13 virtual environment. The default browser suite uses controlled provider responses and a real local SMTP listener. The live options incur inference charges and require a configured key.
 
-Run `.\.venv\Scripts\python evaluate_openrouter.py` to evaluate the fixed Haiku model. The script first checks that blank and overlength descriptions are rejected before a provider call. It then compares up to four synthetic predictions against predetermined expectations.
-
-| Synthetic purpose | CHF | Expected | Live classification | Seconds | Tokens in / out | USD |
-| --- | ---: | --- | --- | ---: | ---: | ---: |
-| Rail fare to a customer meeting | 42 | clear | clear | 1.525 | 348 / 10 | 0.0000398 |
-| Unspecified purchase | 42 | unclear | unclear | 0.792 | 342 / 11 | 0.0000397 |
-| One ordinary coffee at a client meeting | 980 | amount_question | amount_question | 0.815 | 348 / 12 | 0.0000408 |
-| Dinner with uncertain business purpose | 85 | unclear | unclear | 0.905 | 349 / 11 | 0.0000404 |
-
-Each result includes the validated label or manual-review outcome, elapsed wall time, and provider-reported input tokens, output tokens and USD cost when supplied. A fallback counts as a miss. Invalid input checks are excluded from classification accuracy. The evaluator bounds spending with four fixed short prompts, a 40-token output cap, a zero per-request fee limit and price-limited routing. No automatic retries or upstream fallback routes are requested. [OpenRouter price limits](https://openrouter.ai/docs/guides/routing/provider-selection)
-
-**Measured on 28 November 2026.** All four predictions matched the expected label. Mean round-trip time was 1.009 s. Usage totaled 1,387 input tokens, 44 output tokens and $0.0001607. Two invalid descriptions were rejected locally. A simulated connection failure and a local HTTP 503 produced the manual-review advisory. The classification evaluation covered four synthetic cases. This result does not establish general production accuracy.
-
-### End-to-end decision and notification checks
-
-Separate employee and reviewer accounts used Chrome Tasklist in Camunda Run 7.24.0. The reviewer claimed each task as a member of `expenseReviewers`. In the first pair of workflows, a local SMTP receiver captured both decisions at the submitted address. Those two model calls cost $0.0000806.
-
-The final pair used live Claude and an authenticated external SMTP relay. Each employee form supplied the authorized destination. Both messages carried the synthetic-test subject. Latency below measures the Claude HTTP round trip, excluding human review and mail delivery.
-
-| Synthetic claim | Live label | Reviewer decision | Claude seconds | Tokens in / out | USD | Workflow and SMTP result |
-| --- | --- | --- | ---: | ---: | ---: | --- |
-| CHF 42 rail fare | clear | Approve | 1.600 | 348 / 10 | 0.0000398 | Completed; relay accepted approval |
-| CHF 980 coffee | amount_question | Reject | 0.995 | 348 / 12 | 0.0000408 | Completed; relay accepted rejection |
-
-The final two calls cost $0.0000806. Across the four-case evaluation and both pairs of workflow checks, the provider reported **$0.0003219**. The repeated claims exercised delivery and are excluded from the classification accuracy calculation. The SMTP relay accepted both external messages. The recipient subsequently confirmed inbox delivery of the approval and the rejection.
-
-### Local checks
-
-```powershell
-.\.venv\Scripts\python -m unittest discover -s tests -v
-.\.venv\Scripts\ruff check worker.py smoke.py evaluate_openrouter.py tests
-.\.venv\Scripts\mypy worker.py evaluate_openrouter.py
-.\.venv\Scripts\python -m compileall -q worker.py smoke.py evaluate_openrouter.py tests
-.\.venv\Scripts\pip-audit -r requirements.txt --no-deps --disable-pip
-.\.venv\Scripts\python smoke.py
+```sh
+python -m pip install -r requirements.txt -r requirements-dev.txt
+python -m playwright install chromium --only-shell
+python -m unittest discover -s tests -v
+python browser_check.py
+ruff check app.py analysis_service.py receipt_image.py worker.py browser_check.py evaluate_receipts.py evaluate_openrouter.py smoke.py tests
+mypy --check-untyped-defs --ignore-missing-imports app.py analysis_service.py receipt_image.py worker.py browser_check.py evaluate_receipts.py evaluate_openrouter.py smoke.py tests
+pip-audit --no-deps --disable-pip -r requirements.txt
+python evaluate_receipts.py
+python browser_check.py --live --screenshots
 ```
 
-The last command requires a fresh local engine with no other worker or pending expense process. It deploys its own process, starts an in-memory SMTP receiver, completes synthetic tasks via REST, checks received messages and completion history, then removes its deployment. Use `--engine` and `--smtp-port` to override local endpoints.
+## Security and operational limits
 
-| Evaluation | Observed result | What it measures |
-| --- | --- | --- |
-| Mocked response contract | All 3 supported labels mapped correctly. All 10 malformed or unsupported payloads fell back to manual review | Parser and routing behavior with fixed fixtures |
-| Mocked provider failures | Empty choices, timeout and HTTP error each produced a manual-review notice | Failure handling |
-| Real local engine and SMTP | Both CHF 1,000 approval and CHF 1,001 rejection reached completed history and delivered the expected decision | Form-variable contract, worker, persistence and mail protocol with the model disabled |
-| Browser check | Submitted a synthetic claim and completed the review form in Chrome against Camunda Tasklist | Actual form rendering, variable binding and submission |
+- The server binds to loopback, validates the Host header, uses signed HttpOnly SameSite sessions, verifies CSRF tokens and checks reviewer authorization for the queue, evidence and decisions. Login and claim creation have persistent per-IP hourly limits. The demo uses one shared reviewer credential. Employee identity is self-reported.
+- Files are size-limited and decoded according to actual format. Pixel dimensions, page count and page size are bounded. Storage and previews contain a re-encoded PNG. Original files and embedded PDF objects are discarded. Native decoding runs inside the application process.
+- Exact recipient and domain allowlists apply at submission and notification. A decision request cannot substitute a recipient. SMTP configuration supports authenticated TLS, including implicit TLS on port 465. Remote mail additionally requires `ENABLE_EXTERNAL_MAIL=1` in standalone mode. See `.env.example` for all mail settings.
+- The conditional update from pending to a terminal decision allows at most one application send attempt. A process failure or ambiguous SMTP acknowledgement leaves delivery unconfirmed. Reconcile with relay logs before any manual contact. The claim history records submission, assessment availability, decision and delivery state. This local audit history is mutable by a database administrator.
+- SQLite and synchronous, time-limited provider calls keep setup small. There is no job queue, automatic invoice settlement, employee identity verification, retention scheduler, encrypted database, automated mail recovery or tamper-evident audit. Receipt snapshots, backups and logs require local access controls. The policy checks and exact duplicate matching can miss near-duplicates.
+- A shared production deployment needs employee SSO, named reviewer roles, separation of duties, HTTPS and secure cookies, network isolation, secret rotation, retention/deletion controls, encrypted backups and restore tests. Isolate file processing with resource limits, review provider data handling, load-test persistence, implement a durable delivery outbox with reconciliation, and monitor cost, latency, failures and model quality on representative consented data. Keep the local demo off the public internet.
 
-**Optional direct Mistral integration.** A live request returned HTTP 402 (Payment Required), and the worker produced the manual-review notice. Successful direct Mistral inference remains unverified.
+## Optional Camunda workflow and attribution
 
-Reviewer correction rates, time savings and accuracy on independently labeled workplace claims remain unmeasured.
+An audit of the starting revision 082ad35 found four employee fields, a deterministic CHF threshold, an optional three-label classifier, human review and dynamic allowlisted SMTP. The forms required Tasklist. There was no standalone server, uploaded receipt, document extraction or decision rationale in the message. Test scripts could run independently of the engine. The main portfolio gap was the lack of a verifiable connection between a document, an AI finding and a human decision.
 
-## Known limitations and future improvements
+Camunda is a process engine that persists tasks and controls who works on them. The earlier BPMN version is preserved as a separate legacy application. It has its own German Tasklist forms, purpose classifier and SMTP worker. Its REST worker does not share the standalone SQLite database. Camunda supplies graphical orchestration and task assignment at the cost of running Java, deploying forms and configuring engine permissions. SQLite fits this single-step local approval workflow. [Legacy setup and audit](docs/legacy-camunda.md)
 
-Amounts are positive whole CHF. Fractional expenses, multiple currencies, receipt extraction, reimbursement and accounting integration are outside the implemented flow. The smoke test uses a local administrator-accessible engine and leaves role enforcement untested. The Python dependency audit covers the pinned runtime packages. A November 2026 OSV lookup of Maven coordinates embedded in the tested Camunda Run distribution matched advisories for 8 of 119 distinct component versions, covering Jackson Core and Databind (2.15.2 and 2.19.2), Logback Core 1.5.18, OGNL 3.4.2, Commons Lang 3.17.0 and Log4j API 2.24.3. This inventory only covers JARs with discoverable Maven metadata.
-
-The advisory matches remain unresolved in the tested distribution. Jackson findings cover resource exhaustion and configuration-dependent deserialization risks. Logback findings concern file or serialized input processing. The OGNL advisory concerns expression-evaluation restrictions, Commons Lang has a recursion-related availability risk, and the Log4j API finding affects structured log encoding. The review established component presence. It did not determine which affected methods are reachable under this engine configuration. Loopback binding limits network exposure. A maintained engine build and renewed dependency and authorization checks are required before shared deployment. [Jackson example](https://osv.dev/vulnerability/GHSA-72hv-8253-57qq) · [Logback example](https://osv.dev/vulnerability/GHSA-25qh-j22f-pwp8) · [OGNL](https://osv.dev/vulnerability/GHSA-crwc-vw2r-qr6m) · [Commons Lang](https://osv.dev/vulnerability/GHSA-j288-q9x7-2f5v) · [Log4j API](https://osv.dev/vulnerability/GHSA-qv9r-c865-cp47)
-
-Before shared use, bind employee identity and recipient ownership to an identity provider, enforce least-privilege access to REST, test denied operations across roles, prevent duplicate notifications and verify retention. Before expanding the AI component, compare reviewer outcomes against a deterministic baseline on independently labeled claims.
-
-## Contributors and project background
-
-Michael Eaton and the collaborator credited upstream as **dthfan2007** developed the original vocational-school capstone together. The portfolio edition adapts the process, external-task topics and forms. Its separate Git history covers the revised decision policy, worker, evaluation and documentation. [Project provenance](PROVENANCE.md)
+Michael Eaton and the original collaborator credited as **dthfan2007** developed the school capstone. The portfolio retains their workflow and records the scope of the adaptation and publication permissions. [Provenance](PROVENANCE.md)
 

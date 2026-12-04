@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>{% block title %}Expense Desk{% endblock %} · Expense operations</title>
+        <link rel="stylesheet" href="{{ url_for('static',filename='desk.css') }}">
+    </head>
+    <body>
+        <header>
+            <nav>
+                <a class="brand" href="/">
+                    <span class="mark" aria-hidden="true">≋</span> Expense Desk</a>
+                <div>
+                    <a href="/">Submit expense</a>
+                    <a href="{{ url_for('queue' if session.reviewer else 'login') }}">Review desk</a>
+                    {% if session.reviewer %}
+                        <form action="/logout" method="post">
+                            <input type="hidden" name="csrf" value="{{ session.csrf }}">
+                            <button class="plain">Sign out</button>
+                        </form>
+                    {% endif %}
+                </div>
+            </nav>
+        </header>
+        <main>
+            {% block body %}{% endblock %}
+        </main>
+        <footer>
+            Expense Desk <span>Employee expenses &nbsp; / &nbsp; Finance operations</span>
+        </footer>
+    </body>
+</html>

@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block body %}
+    <div class="narrow">
+        <p class="kicker">Employee workspace</p>
+        <h1>Claim received</h1>
+        <div class="panel">
+            <p class="tag">{{ status }}</p>
+            <h2>{{ ref }}</h2>
+            <p>Keep this reference for enquiries. Finance will email its decision to the address on your claim.</p>
+            <a href="/">Submit another expense →</a>
+        </div>
+    </div>
+{% endblock %}

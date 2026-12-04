@@ -1,0 +1,16 @@
+{
+  "currencies": [
+    "CHF",
+    "EUR",
+    "USD"
+  ],
+  "maximum": 1000,
+  "category_limits": {
+    "Travel": 450,
+    "Meals": 90,
+    "Lodging": 350,
+    "Supplies": 250,
+    "Other": 150
+  },
+  "receipt_required": true
+}
