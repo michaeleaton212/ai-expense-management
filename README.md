@@ -1,6 +1,8 @@
 # Expense Desk
 
-An employee submits an expense and a receipt. Finance sees the original claim alongside a rendered copy of the receipt, Claude’s extracted fields, and policy checks. By default, a reviewer approves or rejects the claim and writes the explanation the employee receives. The standalone application runs locally with Python and SQLite. It has no payment integration.
+Expense Desk is a local Python and SQLite application for reviewing employee expenses. Claude Haiku reads the uploaded receipt. Python compares its findings against the claim and applies configurable expense rules. Finance makes the final decision by default. An optional demo mode automatically approves matching claims and sends exceptions to a reviewer.
+
+On 30 synthetic receipts, Claude extracted 120/120 reference fields and matched 28/30 expected review recommendations. It missed one category-limit violation that the Python policy caught. [Evaluation and limitations](#evaluation-and-verification)
 
 ![Review desk with eight synthetic claims and their review signals](docs/review.png)
 
@@ -16,13 +18,17 @@ uv run --python 3.13 --with-requirements requirements.txt app.py
 
 Choose a reviewer password of at least 12 characters at the hidden prompt. Open **http://127.0.0.1:8000**. Submit a synthetic claim using **demo@example.invalid**. Keep its reference, open **Review desk**, and sign in with the password you chose. Claims survive restarts in the ignored `data/claims.sqlite`. Restarting signs out reviewers.
 
-For receipt inference, copy `.env.example` to `.env`, set `OPENROUTER_API_KEY` locally and restart. An empty key leaves claims available for manual inspection. For email, start the local SMTP receiver in a second terminal **before recording a decision**. It displays synthetic messages locally.
+For live receipt analysis, copy `.env.example` to `.env`, set `OPENROUTER_API_KEY` locally and restart. An empty key leaves claims available for manual inspection. For email, start the local SMTP receiver in a second terminal **before submitting your first claim**. It displays synthetic messages locally.
 
 ```sh
 uv run --python 3.13 --with aiosmtpd==1.4.6 python -m aiosmtpd -n -l 127.0.0.1:1025
 ```
 
 For a conventional Python installation, create and activate a Python 3.13 virtual environment, then run `python -m pip install -r requirements.txt` and `python app.py`. Configure an optional persistent reviewer password with `REVIEWER_PASSWORD`.
+
+### Try a sample claim
+
+Upload the synthetic receipt at `docs/sample-receipt.png` in your checkout. Use **Demo Employee**, **demo@example.invalid**, **North Rail**, **March 8, 2025**, **Travel** and **CHF 42.00**. Enter ?Train to Basel for the quarterly supplier review? as the business purpose. Open the claim in the review desk to compare the receipt with the submitted fields. With no model key, the reviewer can still inspect the receipt and record a decision. [Sample receipt](docs/sample-receipt.png)
 
 ### Authorize an employee email address
 
@@ -35,7 +41,7 @@ MAIL_ALLOWED_RECIPIENTS=avery@team.example,rowan@team.example
 
 Use a single domain and explicitly list each approved address at that domain. Domain names ignore case. The part before `@` must match the configured mailbox exactly, including any plus tag. The form distinguishes an invalid address, a disallowed domain, an unlisted mailbox and a configuration with no usable mailbox. It does not publish the allowlist.
 
-Keep the local SMTP receiver for routine testing. Authorizing an address allows submission; it does not enable external delivery. Real delivery also requires a configured SMTP relay and `ENABLE_EXTERNAL_MAIL=1`. Process environment variables take precedence over `.env`, so update any launch-time overrides before restarting. The reviewer sends to the stored submission address, subject to the policy in effect at decision time.
+Keep the local SMTP receiver for routine testing. Authorizing an address allows submission; it does not enable external delivery. Real delivery also requires a configured SMTP relay and `ENABLE_EXTERNAL_MAIL=1`. Process environment variables take precedence over `.env`, so update any launch-time overrides before restarting. The application checks the stored submission address against the active policy before each notification, including automatic approvals and review-delay notices.
 
 ### Automatic approval for matching demo claims
 
@@ -62,13 +68,14 @@ flowchart LR
     A --> V[Validate schema and compare fields]
     R --> DB
     V --> DB
-    DB --> X[Optional automatic policy]
-    X -->|Matching claim| M
-    X -->|Exception and delay notice| D
     DB --> D[Authenticated review desk]
-    D --> H[Human decision and explanation]
+    DB --> X[Optional automatic policy]
+    X -->|Matching claim| H[Record decision and explanation]
+    X -->|Exception| D
+    X -->|Review-delay notice| M[Allowlisted SMTP notification]
+    D -->|Human decision| H
     H --> DB
-    H --> M[Allowlisted SMTP notification]
+    H --> M
     M --> DB
 ```
 
@@ -98,7 +105,11 @@ The previous four-case evaluation measured text classification. The receipt eval
 
 Claude flagged the expected-consistent manual-printing claim and recommended consistency for a USD 275 drill against a supplies limit of 250. The Python rule flags the latter regardless of the recommendation. The sample is small, author-labelled and legible. It provides no estimate of field accuracy on phone photos, multilingual receipts, ambiguous exchange rates or real-world fraud.
 
-A real Chromium browser exercised matching and mismatched receipts, an excessive amount, missing evidence, a vague purpose, duplicate submission, a simulated provider timeout, both decisions, two recipients, embedded instructions and unauthorized reviewer access. Six additional live receipt calls cost USD 0.0012021. The standalone runs cost **USD 0.0067668** together. Rerunning the original four text cases matched 4/4 labels and added USD 0.0001607, bringing total live testing to **USD 0.0069275**. The local SMTP receiver accepted two messages. No external inbox was tested. Screenshots above come from this run. Camunda was stopped. Its separate legacy smoke test subsequently completed both decisions on a dedicated loopback engine.
+A real Chromium browser exercised matching and mismatched receipts, an excessive amount, missing evidence, a vague purpose, duplicate submission, a simulated provider timeout, both decisions, two recipients, embedded instructions and unauthorized reviewer access. Six additional live receipt calls cost USD 0.0012021. The standalone runs cost **USD 0.0067668** together. Rerunning the original four text cases matched 4/4 labels and added USD 0.0001607, bringing those live runs to **USD 0.0069275**. The local SMTP receiver accepted both decision messages. The review desk and receipt-detail screenshots show synthetic claims from that run with Camunda stopped. The submission screenshot shows the current recipient-policy guidance. Its separate legacy smoke test subsequently completed both decisions on a dedicated loopback engine.
+
+The submission check repeated all 12 browser scenarios in both modes from a fresh clone using controlled model responses. A further automatic-mode run used six live Claude calls (USD 0.0011896) and captured nine local notifications. Total measured inference cost across these test runs was **USD 0.0081171**.
+
+A subsequent, separately authorized external delivery check confirmed one approval message in the designated inbox. The application records SMTP relay acceptance. Routine regression runs use a local receiver, so they can verify message contents and envelope recipients without sending external email.
 
 Eleven automated tests passed, including recipient-policy feedback, persisted state after restart, submission replay, terminal decision replay, failed SMTP, validation, login throttling and invalid provider output. Ruff and mypy passed over all ten Python source and test files. Bandit reported no findings in the runtime modules. A pip-audit scan of the resolved Python runtime and test dependency set returned no known advisories on the verification date. This scan does not cover native PDFium internals or the legacy Java distribution.
 
@@ -115,8 +126,13 @@ python browser_check.py --automatic
 ruff check app.py analysis_service.py receipt_image.py worker.py browser_check.py evaluate_receipts.py evaluate_openrouter.py smoke.py tests
 mypy --check-untyped-defs --ignore-missing-imports app.py analysis_service.py receipt_image.py worker.py browser_check.py evaluate_receipts.py evaluate_openrouter.py smoke.py tests
 pip-audit --no-deps --disable-pip -r requirements.txt
+```
+
+To rerun the live receipt evaluation and browser checks, configure `OPENROUTER_API_KEY` first. The evaluator rewrites `docs/evaluation.json`. Add `--screenshots` to the browser command only when refreshing the published images.
+
+```sh
 python evaluate_receipts.py
-python browser_check.py --live --screenshots
+python browser_check.py --live
 ```
 
 ## Security and operational limits
