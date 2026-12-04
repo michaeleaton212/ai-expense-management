@@ -24,6 +24,19 @@ uv run --python 3.13 --with aiosmtpd==1.4.6 python -m aiosmtpd -n -l 127.0.0.1:1
 
 For a conventional Python installation, create and activate a Python 3.13 virtual environment, then run `python -m pip install -r requirements.txt` and `python app.py`. Configure an optional persistent reviewer password with `REVIEWER_PASSWORD`.
 
+### Authorize an employee email address
+
+The submission form checks the address before contacting SMTP. With default settings, use `demo@example.invalid`. For a different mailbox, set both values in the ignored `.env` and restart the app. For example, a synthetic test team could use:
+
+```dotenv
+MAIL_DOMAIN=team.example
+MAIL_ALLOWED_RECIPIENTS=avery@team.example,rowan@team.example
+```
+
+Use a single domain and explicitly list each approved address at that domain. Domain names ignore case. The part before `@` must match the configured mailbox exactly, including any plus tag. The form distinguishes an invalid address, a disallowed domain, an unlisted mailbox and a configuration with no usable mailbox. It does not publish the allowlist.
+
+Keep the local SMTP receiver for routine testing. Authorizing an address allows submission; it does not enable external delivery. Real delivery also requires a configured SMTP relay and `ENABLE_EXTERNAL_MAIL=1`. Process environment variables take precedence over `.env`, so update any launch-time overrides before restarting. The reviewer sends to the stored submission address, subject to the policy in effect at decision time.
+
 ## Submit and review
 
 1. Enter the employee name and authorized email, expense date, merchant, category, amount, currency and business purpose. Add notes if needed. Upload a single-page PDF, PNG or JPEG up to 3 MB. A missing receipt creates a policy flag. A corrupt file produces a validation error and can be replaced or omitted.
@@ -80,7 +93,7 @@ Claude flagged the expected-consistent manual-printing claim and recommended con
 
 A real Chromium browser exercised matching and mismatched receipts, an excessive amount, missing evidence, a vague purpose, duplicate submission, a simulated provider timeout, both decisions, two recipients, embedded instructions and unauthorized reviewer access. Six additional live receipt calls cost USD 0.0012021. The standalone runs cost **USD 0.0067668** together. Rerunning the original four text cases matched 4/4 labels and added USD 0.0001607, bringing total live testing to **USD 0.0069275**. The local SMTP receiver accepted two messages. No external inbox was tested. Screenshots above come from this run. Camunda was stopped. Its separate legacy smoke test subsequently completed both decisions on a dedicated loopback engine.
 
-Nine automated tests passed, including persisted state after restart, submission replay, terminal decision replay, failed SMTP, validation, login throttling and invalid provider output. Ruff and mypy passed over all ten Python source and test files. Bandit reported no findings in the runtime modules. A pip-audit scan of the resolved Python runtime and test dependency set returned no known advisories on the verification date. This scan does not cover native PDFium internals or the legacy Java distribution.
+Ten automated tests passed, including recipient-policy feedback, persisted state after restart, submission replay, terminal decision replay, failed SMTP, validation, login throttling and invalid provider output. Ruff and mypy passed over all ten Python source and test files. Bandit reported no findings in the runtime modules. A pip-audit scan of the resolved Python runtime and test dependency set returned no known advisories on the verification date. This scan does not cover native PDFium internals or the legacy Java distribution.
 
 ### Reproduce the checks
 

@@ -29,8 +29,10 @@ from evaluate_receipts import fixtures
 class Inbox:
     def __init__(self):
         self.messages = []
+        self.recipients = []
 
     async def handle_DATA(self, server, session, envelope):
+        self.recipients.append(tuple(envelope.rcpt_tos))
         self.messages.append(
             BytesParser(policy=policy.default).parsebytes(envelope.content)
         )
@@ -105,7 +107,7 @@ def main(live=False, screenshots=False):
             review.locator("[name=password]").fill(password)
             review.get_by_role("button", name="Open review desk").click()
 
-            def submit(i, kind="png", address=0, merchant=None):
+            def submit(i, kind="png", address=0, merchant=None, check_policy=False):
                 claim, truth, img, label = cases[i]
                 claim = claim.copy()
                 if merchant:
@@ -122,6 +124,19 @@ def main(live=False, screenshots=False):
                         element.select_option(value)
                     else:
                         element.fill(value)
+                if check_policy:
+                    for blocked, explanation in [
+                        ("personal@external.invalid", "outside the recipient policy"),
+                        ("unlisted@example.invalid", "has not been approved"),
+                    ]:
+                        employee.locator("[name=email]").fill(blocked)
+                        employee.get_by_role("button", name="Submit claim").click()
+                        assert explanation in employee.get_by_role("alert").inner_text()
+                        assert (
+                            employee.locator("[name=merchant]").input_value()
+                            == claim["merchant"]
+                        )
+                    employee.locator("[name=email]").fill(addresses[address])
                 if kind:
                     if kind in ("pdf", "jpeg"):
                         out = io.BytesIO()
@@ -148,7 +163,7 @@ def main(live=False, screenshots=False):
             if screenshots:
                 employee.goto(base)
                 employee.screenshot(path="docs/submission.png", full_page=True)
-            first = submit(0, "pdf")
+            first = submit(0, "pdf", check_policy=True)
             assert "Receipt assessment available" in review.locator("main").inner_text()
             assert "None identified" in review.locator("main").inner_text()
             denied = employee.goto(base + "/review/" + first + "/receipt")
@@ -166,6 +181,7 @@ def main(live=False, screenshots=False):
                 assert "Accepted by SMTP" in review.locator("main").inner_text()
                 mail = inbox.messages[-1]
                 assert str(mail["To"]) == addresses[addr]
+                assert inbox.recipients[-1] == (addresses[addr],)
                 body = mail.get_content()
                 for expected in (
                     reason,

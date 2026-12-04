@@ -122,20 +122,63 @@ def validated_label(response: requests.Response) -> str:
     return data["label"]
 
 
-def validate_recipient(recipient: Any) -> None:
-    domain = os.getenv("MAIL_DOMAIN", "example.invalid")
-    if not isinstance(recipient, str) or not re.fullmatch(
-        r"[A-Za-z0-9_+.-]+@" + re.escape(domain), recipient, re.IGNORECASE | re.ASCII
-    ):
-        raise ValueError("Invalid recipient")
+# One ASCII dot-atom mailbox. Header lists, display names and wildcards cannot
+# grant access. DNS domains are case-insensitive; local parts match exactly.
+LOCAL_ATOM = r"[a-zA-Z0-9!#$%&'*+/=?^_`{|}~-]+"
+DNS_LABEL = r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?"
+MAILBOX = re.compile(
+    rf"({LOCAL_ATOM}(?:\.{LOCAL_ATOM})*)@({DNS_LABEL}(?:\.{DNS_LABEL})+)"
+)
+
+
+def mailbox_key(value: Any) -> str | None:
+    if not isinstance(value, str) or len(value) > 254:
+        return None
+    match = MAILBOX.fullmatch(value)
+    if not match or len(match[1]) > 64:
+        return None
+    return match[1] + "@" + match[2].lower()
+
+
+def recipient_policy() -> tuple[str, set[str]]:
+    domain = os.getenv("MAIL_DOMAIN", "example.invalid").strip().lower()
+    entries = os.getenv("MAIL_ALLOWED_RECIPIENTS", "demo@example.invalid")
     allowed = {
-        address.strip()
-        for address in os.getenv(
-            "MAIL_ALLOWED_RECIPIENTS", "demo@example.invalid"
-        ).split(",")
+        address
+        for entry in entries.split(",")
+        if (address := mailbox_key(entry.strip())) and address.endswith("@" + domain)
     }
-    if recipient not in allowed:
-        raise ValueError("Recipient is outside the configured mailbox list")
+    return domain, allowed
+
+
+def recipient_hint() -> str:
+    domain, allowed = recipient_policy()
+    if not allowed:
+        return "Employee email submissions are unavailable. Ask the operator to configure an approved mailbox."
+    if "demo@example.invalid" in allowed:
+        return "For a demo claim, enter demo@example.invalid. Other addresses need prior approval."
+    return f"Enter an approved employee mailbox at @{domain}. Ask the operator to authorize a new address."
+
+
+def validate_recipient(recipient: Any) -> None:
+    address = mailbox_key(recipient)
+    if not address:
+        raise ValueError(
+            "Enter one email address, such as name@example.com, without a display name or recipient list."
+        )
+    domain, allowed = recipient_policy()
+    if not allowed:
+        raise ValueError(
+            "No approved mailbox is configured for employee submissions. Ask the operator to check MAIL_DOMAIN and MAIL_ALLOWED_RECIPIENTS."
+        )
+    if not address.endswith("@" + domain):
+        raise ValueError(
+            f"This email domain is outside the recipient policy. Use an approved @{domain} address."
+        )
+    if address not in allowed:
+        raise ValueError(
+            "This mailbox has not been approved. Ask the operator to add your exact address to the recipient allowlist."
+        )
 
 
 def notify(recipient: Any, decision: Any) -> None:

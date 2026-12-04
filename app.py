@@ -34,7 +34,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 from analysis_service import analyze, differences, policy_flags
 from receipt_image import MAX_BYTES, normalize
-from worker import LOCAL, send_message, validate_recipient
+from worker import LOCAL, recipient_hint, send_message, validate_recipient
 
 ROOT = Path(__file__).resolve().parent
 DDL = """
@@ -142,6 +142,7 @@ def create_app(database, password, provider=analyze):
             return render_template(
                 "submit.html",
                 policy=policy,
+                email_hint=recipient_hint(),
                 today=date.today().isoformat(),
                 token=secrets.token_hex(24),
                 error=error,

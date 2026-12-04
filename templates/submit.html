@@ -9,7 +9,7 @@
             <input type="hidden" name="csrf" value="{{ session.csrf }}">
             <input type="hidden" name="token" value="{{ token }}">
             {% if error %}
-                <p role="alert">{{ error }}</p>
+                <p role="alert">{{ error }}{% if request.files.get('receipt') %} Select your receipt again before resubmitting.{% endif %}</p>
             {% endif %}
             {% macro input(label,name,type='text',max=100) %}
                 <label>{{ label }}<input name="{{ name }}"
@@ -18,7 +18,9 @@
                                          value="{{ request.form.get(name,'') }}"
                                          {% if type=='date' %}max="{{ today }}"{% endif %}
                                          {% if name=='amount' %}step=".01" min=".01"{% endif %}
+                                         {% if name=='email' %}aria-describedby="email-guidance"{% endif %}
                                          required>
+                    {% if name=='email' %}<small id="email-guidance">{{ email_hint }}</small>{% endif %}
                 </label>
             {% endmacro %}
             <h2>Employee details</h2>
@@ -61,7 +63,7 @@
         <aside>
             <p class="kicker">Submission guide</p>
             <h2>Before you submit</h2>
-            <p>Use synthetic details and an email address authorized for this demo.</p>
+            <p>Use synthetic expense details and receipts for this demonstration.</p>
             <hr>
             <h3>Receipt visibility</h3>
             <p>Include the merchant, date, currency and final total. Missing receipts are flagged for manual inspection.</p>

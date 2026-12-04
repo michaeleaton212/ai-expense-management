@@ -120,6 +120,34 @@ class AssessmentTests(unittest.TestCase):
                 worker.notify(recipient, decision)
         smtp.assert_not_called()
 
+    @patch.dict(
+        os.environ,
+        {
+            "MAIL_DOMAIN": " Example.Invalid ",
+            "MAIL_ALLOWED_RECIPIENTS": " Avery+claims@EXAMPLE.INVALID , second@example.invalid ",
+        },
+    )
+    def test_recipient_policy_and_feedback(self):
+        worker.validate_recipient("Avery+claims@Example.INVALID")
+        for address, message in [
+            ("Avery..claims@example.invalid", "Enter one email address"),
+            ("Avery@example.invalid.", "Enter one email address"),
+            ("Avery@external.invalid", "outside the recipient policy"),
+            ("avery+claims@example.invalid", "has not been approved"),
+            ("other@example.invalid", "has not been approved"),
+        ]:
+            with (
+                self.subTest(address=address),
+                self.assertRaisesRegex(ValueError, message),
+            ):
+                worker.validate_recipient(address)
+        for entries in ("", "*", "only@external.invalid"):
+            with (
+                patch.dict(os.environ, {"MAIL_ALLOWED_RECIPIENTS": entries}),
+                self.assertRaisesRegex(ValueError, "No approved mailbox"),
+            ):
+                worker.validate_recipient("second@example.invalid")
+
     def test_invalid_input_stops_task(self):
         client = Mock()
         client.post.return_value.json.return_value = [
