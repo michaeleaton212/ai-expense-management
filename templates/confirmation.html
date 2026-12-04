@@ -6,7 +6,15 @@
         <div class="panel">
             <p class="tag">{{ status }}</p>
             <h2>{{ ref }}</h2>
-            <p>Keep this reference for enquiries. Finance will email its decision to the address on your claim.</p>
+            {% if status == "Approved" %}
+                <p>Your claim has been approved. Keep this reference for enquiries.</p>
+            {% elif status == "Rejected" %}
+                <p>Your claim has been rejected. Keep this reference for enquiries.</p>
+            {% elif config.AUTO_APPROVE_MATCHED %}
+                <p>Your claim is in the finance review queue. A team member will check it, so processing may take longer.</p>
+            {% else %}
+                <p>Keep this reference for enquiries. Finance will email its decision to the address on your claim.</p>
+            {% endif %}
             <a href="/">Submit another expense →</a>
         </div>
     </div>

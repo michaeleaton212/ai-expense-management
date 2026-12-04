@@ -1,6 +1,6 @@
 # Expense Desk
 
-An employee submits an expense and a receipt. Finance sees the original claim alongside a rendered copy of the receipt, Claude’s extracted fields, and policy checks. A reviewer approves or rejects the claim and writes the explanation the employee receives. The standalone application runs locally with Python and SQLite. It has no payment integration.
+An employee submits an expense and a receipt. Finance sees the original claim alongside a rendered copy of the receipt, Claude’s extracted fields, and policy checks. By default, a reviewer approves or rejects the claim and writes the explanation the employee receives. The standalone application runs locally with Python and SQLite. It has no payment integration.
 
 ![Review desk with eight synthetic claims and their review signals](docs/review.png)
 
@@ -37,6 +37,10 @@ Use a single domain and explicitly list each approved address at that domain. Do
 
 Keep the local SMTP receiver for routine testing. Authorizing an address allows submission; it does not enable external delivery. Real delivery also requires a configured SMTP relay and `ENABLE_EXTERNAL_MAIL=1`. Process environment variables take precedence over `.env`, so update any launch-time overrides before restarting. The reviewer sends to the stored submission address, subject to the policy in effect at decision time.
 
+### Automatic approval for matching demo claims
+
+Set `AUTO_APPROVE_MATCHED=1` in the standalone application's environment and restart to enable automatic decisions on new submissions. The default remains reviewer approval. The automatic policy requires a receipt, matching extracted merchant/date/amount/currency, a consistent assessment, and passing policy and duplicate checks. A clean claim receives an approval email. A missing receipt, discrepancy, rule flag or unavailable assessment leaves the claim pending for finance. The employee receives a one-time email explaining the review and possible delay, then the final decision email after review. Receipt evidence can still be inaccurate. Use automatic approval only with synthetic demo expenses. Switching modes does not process historical claims.
+
 ## Submit and review
 
 1. Enter the employee name and authorized email, expense date, merchant, category, amount, currency and business purpose. Add notes if needed. Upload a single-page PDF, PNG or JPEG up to 3 MB. A missing receipt creates a policy flag. A corrupt file produces a validation error and can be replaced or omitted.
@@ -58,6 +62,9 @@ flowchart LR
     A --> V[Validate schema and compare fields]
     R --> DB
     V --> DB
+    DB --> X[Optional automatic policy]
+    X -->|Matching claim| M
+    X -->|Exception and delay notice| D
     DB --> D[Authenticated review desk]
     D --> H[Human decision and explanation]
     H --> DB
@@ -71,7 +78,7 @@ flowchart LR
 
 **Model choice.** Haiku provided multimodal input and strict JSON at a low measured cost for this narrow task. A fixed model ID, bounded output and capped route prices make the experiment reproducible within a small budget. No comparative benchmark established that Haiku outperforms other models. The image, submitted transaction fields, purpose and policy go to OpenRouter and its inference provider. Name, email and optional notes are excluded from the structured prompt. Receipt pixels and purpose text can still contain identifiers. Use synthetic inputs only.
 
-**Human authority.** The model has no tools, database credentials, SMTP access or decision endpoint. Its output cannot send an email or change claim status. Prompt instructions treat receipt and claim content as untrusted. Schema validation constrains shape. It cannot establish that the extracted facts are correct or that a receipt is authentic. A timeout, missing key, invalid response or uncertain field leaves the human review path available.
+**Human authority.** The model has no tools, database credentials, SMTP access or decision endpoint. Its output is advisory in the default workflow. In automatic demo mode, Python applies the documented approval conditions and sends the appropriate notice. Prompt instructions treat receipt and claim content as untrusted. Schema validation constrains shape. It cannot establish that the extracted facts are correct or that a receipt is authentic. A timeout, missing key, invalid response or uncertain field leaves the human review path available.
 
 ![Claim detail showing a PDF rendered as pixels alongside a live Claude assessment](docs/evidence.png)
 
@@ -93,7 +100,7 @@ Claude flagged the expected-consistent manual-printing claim and recommended con
 
 A real Chromium browser exercised matching and mismatched receipts, an excessive amount, missing evidence, a vague purpose, duplicate submission, a simulated provider timeout, both decisions, two recipients, embedded instructions and unauthorized reviewer access. Six additional live receipt calls cost USD 0.0012021. The standalone runs cost **USD 0.0067668** together. Rerunning the original four text cases matched 4/4 labels and added USD 0.0001607, bringing total live testing to **USD 0.0069275**. The local SMTP receiver accepted two messages. No external inbox was tested. Screenshots above come from this run. Camunda was stopped. Its separate legacy smoke test subsequently completed both decisions on a dedicated loopback engine.
 
-Ten automated tests passed, including recipient-policy feedback, persisted state after restart, submission replay, terminal decision replay, failed SMTP, validation, login throttling and invalid provider output. Ruff and mypy passed over all ten Python source and test files. Bandit reported no findings in the runtime modules. A pip-audit scan of the resolved Python runtime and test dependency set returned no known advisories on the verification date. This scan does not cover native PDFium internals or the legacy Java distribution.
+Eleven automated tests passed, including recipient-policy feedback, persisted state after restart, submission replay, terminal decision replay, failed SMTP, validation, login throttling and invalid provider output. Ruff and mypy passed over all ten Python source and test files. Bandit reported no findings in the runtime modules. A pip-audit scan of the resolved Python runtime and test dependency set returned no known advisories on the verification date. This scan does not cover native PDFium internals or the legacy Java distribution.
 
 ### Reproduce the checks
 
@@ -104,6 +111,7 @@ python -m pip install -r requirements.txt -r requirements-dev.txt
 python -m playwright install chromium --only-shell
 python -m unittest discover -s tests -v
 python browser_check.py
+python browser_check.py --automatic
 ruff check app.py analysis_service.py receipt_image.py worker.py browser_check.py evaluate_receipts.py evaluate_openrouter.py smoke.py tests
 mypy --check-untyped-defs --ignore-missing-imports app.py analysis_service.py receipt_image.py worker.py browser_check.py evaluate_receipts.py evaluate_openrouter.py smoke.py tests
 pip-audit --no-deps --disable-pip -r requirements.txt

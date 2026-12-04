@@ -47,8 +47,122 @@ CREATE TABLE IF NOT EXISTS claims(
 CREATE INDEX IF NOT EXISTS claim_fingerprint ON claims(fingerprint);
 CREATE INDEX IF NOT EXISTS receipt_digest ON claims(digest);
 CREATE TABLE IF NOT EXISTS history(ref TEXT, at TEXT DEFAULT CURRENT_TIMESTAMP, event TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS review_notices(ref TEXT PRIMARY KEY, delivery TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS limits(bucket TEXT PRIMARY KEY, count INTEGER, until INTEGER);
 """
+
+
+def finish_decision(db, ref, decision, reason, actor):
+    """Commit one terminal decision, then send exactly one notification attempt."""
+    with db:
+        updated = db.execute(
+            "UPDATE claims SET status=?,reason=?,mail='Delivery unconfirmed' WHERE ref=? AND status='Pending'",
+            (decision, reason, ref),
+        )
+        if not updated.rowcount:
+            return False
+        db.execute(
+            "INSERT INTO history(ref,event) VALUES(?,?)",
+            (ref, actor + " recorded decision: " + decision),
+        )
+    next_step = (
+        "Keep this reference for reimbursement enquiries."
+        if decision == "Approved"
+        else "Contact your reviewer with this reference if you have further evidence."
+    )
+    delivery = notify_employee(
+        db,
+        ref,
+        f"Expense {decision.lower()}",
+        f"was {decision.lower()}.",
+        f"{actor} explanation: {reason}\n\n{next_step}",
+    )
+    with db:
+        db.execute("UPDATE claims SET mail=? WHERE ref=?", (delivery, ref))
+        db.execute("INSERT INTO history(ref,event) VALUES(?,?)", (ref, delivery))
+    return True
+
+
+def notify_employee(db, ref, subject, outcome, explanation):
+    c = json.loads(
+        db.execute("SELECT details FROM claims WHERE ref=?", (ref,)).fetchone()[0]
+    )
+    try:
+        validate_recipient(c["email"])
+        if (
+            os.getenv("SMTP_HOST", "127.0.0.1") not in LOCAL
+            and os.getenv("ENABLE_EXTERNAL_MAIL") != "1"
+        ):
+            raise ValueError("External mail disabled")
+        message = EmailMessage()
+        message["From"] = os.getenv("MAIL_FROM", "expenses@example.invalid")
+        message["To"] = c["email"]
+        message["Subject"] = f"{ref} - {subject}"
+        message.set_content(
+            f"Hello {c['name']},\n\nYour claim {ref} for {c['currency']} {c['amount']} {outcome}\n\n{explanation}"
+        )
+        send_message(message)
+        return "Accepted by SMTP"
+    except (ValueError, OSError):
+        return "Delivery unconfirmed"
+
+
+def route_claim(db, ref, policy):
+    """Apply the demo policy to one assessed claim. Keep uncertain cases in the review queue."""
+    row = db.execute(
+        "SELECT details,assessment,rules,issues,flagged,receipt IS NOT NULL AS has_receipt FROM claims WHERE ref=? AND status='Pending'",
+        (ref,),
+    ).fetchone()
+    if row is None:
+        return
+    claim = json.loads(row["details"])
+    assessment = json.loads(row["assessment"] or "null")
+    rules = json.loads(row["rules"])
+    if (
+        not row["flagged"]
+        and row["has_receipt"]
+        and assessment
+        and assessment["recommendation"] == "consistent"
+        and not rules
+        and not json.loads(row["issues"])
+        and not differences(claim, assessment)
+        and claim["category"] in policy["category_limits"]
+        and claim["currency"] in policy["currencies"]
+        and not policy_flags(claim, policy, True, False)
+    ):
+        finish_decision(
+            db,
+            ref,
+            "Approved",
+            "Receipt fields match the submitted claim. The assessment is consistent and all configured policy and duplicate checks passed.",
+            "Automatic policy",
+        )
+        return
+    with db:
+        inserted = db.execute(
+            """INSERT OR IGNORE INTO review_notices(ref,delivery)
+            SELECT ref,'Delivery unconfirmed' FROM claims WHERE ref=? AND status='Pending'""",
+            (ref,),
+        )
+        if not inserted.rowcount:
+            return
+        db.execute(
+            "INSERT INTO history(ref,event) VALUES(?,?)",
+            (ref, "Automatic checks referred the claim to the finance review queue"),
+        )
+    delivery = notify_employee(
+        db,
+        ref,
+        "Expense requires review",
+        "requires further review.",
+        "The automatic checks could not clear your claim. A finance team member will review it. Processing may take longer. We will email you the final decision.",
+    )
+    with db:
+        db.execute("UPDATE review_notices SET delivery=? WHERE ref=?", (delivery, ref))
+        db.execute(
+            "INSERT INTO history(ref,event) VALUES(?,?)",
+            (ref, "Review notice: " + delivery),
+        )
 
 
 def create_app(database, password, provider=analyze):
@@ -57,6 +171,7 @@ def create_app(database, password, provider=analyze):
     verifier = generate_password_hash(password)
     app = Flask(__name__)
     app.config.update(
+        AUTO_APPROVE_MATCHED=os.getenv("AUTO_APPROVE_MATCHED") == "1",
         SECRET_KEY=secrets.token_bytes(32),
         MAX_CONTENT_LENGTH=MAX_BYTES + 32000,
         SESSION_COOKIE_HTTPONLY=True,
@@ -272,6 +387,8 @@ def create_app(database, password, provider=analyze):
                 (json.dumps(result), json.dumps(issues), note, flagged, ref),
             )
             db.execute("INSERT INTO history(ref,event) VALUES(?,?)", (ref, note))
+        if app.config["AUTO_APPROVE_MATCHED"]:
+            route_claim(db, ref, policy)
         return render_template("confirmation.html", ref=ref, status=current_status(ref))
 
     def current_status(ref):
@@ -372,7 +489,7 @@ def create_app(database, password, provider=analyze):
     @reviewer
     def decide(ref):
         db = conn()
-        r = record(ref)
+        record(ref)
         decision = request.form.get("decision")
         try:
             reason = field("reason", 500)
@@ -380,44 +497,8 @@ def create_app(database, password, provider=analyze):
             abort(400, "Enter a decision explanation.")
         if decision not in ("Approved", "Rejected"):
             abort(400)
-        with db:
-            updated = db.execute(
-                "UPDATE claims SET status=?,reason=?,mail='Delivery unconfirmed' WHERE ref=? AND status='Pending'",
-                (decision, reason, ref),
-            )
-            if not updated.rowcount:
-                abort(409)
-            db.execute(
-                "INSERT INTO history(ref,event) VALUES(?,?)",
-                (ref, "Reviewer recorded decision: " + decision),
-            )
-        c = json.loads(r["details"])
-        try:
-            validate_recipient(c["email"])
-            if (
-                os.getenv("SMTP_HOST", "127.0.0.1") not in LOCAL
-                and os.getenv("ENABLE_EXTERNAL_MAIL") != "1"
-            ):
-                raise ValueError("External mail disabled")
-            message = EmailMessage()
-            message["From"] = os.getenv("MAIL_FROM", "expenses@example.invalid")
-            message["To"] = c["email"]
-            message["Subject"] = f"{ref} · Expense {decision.lower()}"
-            next_step = (
-                "Keep this reference for reimbursement enquiries."
-                if decision == "Approved"
-                else "Contact your reviewer with this reference if you have further evidence."
-            )
-            message.set_content(
-                f"Hello {c['name']},\n\nYour claim {ref} for {c['currency']} {c['amount']} was {decision.lower()}.\n\nReviewer explanation: {reason}\n\n{next_step}"
-            )
-            send_message(message)
-            delivery = "Accepted by SMTP"
-        except (ValueError, OSError):
-            delivery = "Delivery unconfirmed"
-        with db:
-            db.execute("UPDATE claims SET mail=? WHERE ref=?", (delivery, ref))
-            db.execute("INSERT INTO history(ref,event) VALUES(?,?)", (ref, delivery))
+        if not finish_decision(db, ref, decision, reason, "Reviewer"):
+            abort(409)
         return redirect(url_for("detail", ref=ref))
 
     return app

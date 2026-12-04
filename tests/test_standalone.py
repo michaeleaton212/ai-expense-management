@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from analysis_service import InvalidAssessment, analyze
-from app import create_app
+from app import create_app, route_claim
 from evaluate_receipts import fixtures
 from receipt_image import normalize
 
@@ -80,6 +80,24 @@ class StandaloneTests(unittest.TestCase):
         self.assertIn("Verified the supplier visit.", page)
         with closing(sqlite3.connect(self.db)) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM claims").fetchone()[0], 1)
+
+    def test_review_notice_sent_once_on_repeat_routing(self):
+        response = self.client.post("/", data=self.form)
+        ref = re.findall("EX-[A-F0-9]{12}", response.text)[0]
+        with closing(sqlite3.connect(self.db)) as db, patch("app.send_message") as send:
+            db.row_factory = sqlite3.Row
+            route_claim(db, ref, {})
+            route_claim(db, ref, {})
+            send.assert_called_once()
+            self.assertIn(
+                "Processing may take longer", send.call_args.args[0].get_content()
+            )
+            self.assertEqual(
+                db.execute("SELECT status FROM claims WHERE ref=?", (ref,)).fetchone()[
+                    0
+                ],
+                "Pending",
+            )
 
     def test_validation(self):
         for key, value in [

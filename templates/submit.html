@@ -69,7 +69,11 @@
             <p>Include the merchant, date, currency and final total. Missing receipts are flagged for manual inspection.</p>
             <hr>
             <h3>Who reviews it?</h3>
+            {% if config.AUTO_APPROVE_MATCHED %}
+                <p>Matching receipts that pass all checks are approved automatically. Finance reviews exceptions and emails you the outcome.</p>
+            {% else %}
             <p>Claude reads the receipt when available. A human reviewer makes the decision and explains it by email.</p>
+            {% endif %}
         </aside>
     </div>
 {% endblock %}

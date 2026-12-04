@@ -51,7 +51,7 @@ def local_server(application):
         thread.join(3)
 
 
-def main(live=False, screenshots=False):
+def main(live=False, screenshots=False, automatic=False):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -61,6 +61,7 @@ def main(live=False, screenshots=False):
         raise SystemExit("Live key missing")
     addresses = ["avery@example.invalid", "rowan@example.invalid"]
     env = {
+        "AUTO_APPROVE_MATCHED": "1" if automatic else "0",
         "SMTP_HOST": "127.0.0.1",
         "SMTP_PORT": str(port),
         "SMTP_USER": "",
@@ -156,7 +157,24 @@ def main(live=False, screenshots=False):
                 employee.get_by_role("button", name="Submit claim").click(timeout=45000)
                 ref = employee.locator(".panel h2").inner_text()
                 assert re.fullmatch(r"EX-[A-F0-9]{12}", ref)
-                assert employee.locator(".tag").inner_text() == "Pending"
+                expected_status = (
+                    "Approved" if automatic and check_policy else "Pending"
+                )
+                assert employee.locator(".tag").inner_text() == expected_status
+                if automatic:
+                    assert ref in inbox.messages[-1].get_content()
+                    assert inbox.recipients[-1] == (addresses[address],)
+                    if expected_status == "Pending":
+                        assert (
+                            "Processing may take longer"
+                            in inbox.messages[-1].get_content()
+                        )
+                        assert (
+                            "finance review queue"
+                            in employee.locator("main").inner_text()
+                        )
+                    else:
+                        assert "was approved" in inbox.messages[-1].get_content()
                 review.goto(base + "/review/" + ref)
                 return ref
 
@@ -192,7 +210,15 @@ def main(live=False, screenshots=False):
                     assert expected in body
                 assert ("CHF 42.00" if addr == 0 else "CHF 35.00") in body
 
-            decide("Approve", "Rail fare matches the supplier visit receipt.", 0, first)
+            if automatic:
+                assert (
+                    "Automatic policy recorded decision"
+                    in review.locator("main").inner_text()
+                )
+            else:
+                decide(
+                    "Approve", "Rail fare matches the supplier visit receipt.", 0, first
+                )
             second = submit(6, "jpeg", 1)
             assert (
                 "amount"
@@ -223,7 +249,7 @@ def main(live=False, screenshots=False):
             submit(20)
             assert "needs review" in review.locator("main").inner_text()
             review.goto(base + "/review")
-            assert len(inbox.messages) == 2
+            assert len(inbox.messages) == (9 if automatic else 2)
             if screenshots:
                 review.screenshot(path="docs/review.png", full_page=True)
             review.locator("[name=q]").fill("Pine Taxi")
@@ -250,5 +276,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--live", action="store_true")
     parser.add_argument("--screenshots", action="store_true")
+    parser.add_argument("--automatic", action="store_true")
     args = parser.parse_args()
-    main(args.live, args.screenshots)
+    main(args.live, args.screenshots, args.automatic)
